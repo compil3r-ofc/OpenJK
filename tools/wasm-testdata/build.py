@@ -18,7 +18,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from ttd import fonts, images, sounds  # noqa: E402
+from ttd import characters, fonts, images, sounds  # noqa: E402
 
 
 class Pack:
@@ -95,6 +95,66 @@ def build_ui(pack):
     pack.add("sound/wasmtest/ui_buzz.wav", sounds.blip(110, 0.15, 0.4))
 
 
+def build_level(pack):
+    """Textures for maps/wasm_test (the compiled .bsp itself is in static/)."""
+    t = "textures/wasmtest/"
+    pack.add_image(t + "stone.jpg", images.stone_blocks())
+    pack.add_image(t + "floor.jpg", images.flagstones())
+    pack.add_image(t + "wood.jpg", images.wood_planks())
+    pack.add_image(t + "pillar.jpg", images.stone_blocks(seed=21, base=(120, 104, 84), mortar=(52, 44, 36), rows=8))
+    pack.add_image(t + "arch.jpg", images.patchwork(size=128, seed=14, cells=4))
+    pack.add_image(t + "sky.jpg", images.sky())
+    pack.add_image(t + "clouds.jpg", images.tint(images.noise(256, 31, 0, 255, blur=6.0), (0, 0, 0), (70, 60, 110)))
+    pack.add_image(t + "water.jpg", images.water())
+    pack.add_image(t + "grate.tga", images.grate())  # TGA: q3map2 reads its alpha for shadows
+    pack.add_image(t + "rune.jpg", images.rune_scroll())
+    pack.add_image(t + "fog.jpg", images.solid(32, (150, 170, 210)))
+    # editor images for q3map2's tool shaders
+    for name, colour in (("caulk", (255, 0, 255)), ("nodraw", (255, 160, 0)), ("clip", (200, 40, 40)),
+                         ("trigger", (240, 220, 40))):
+        pack.add_image("textures/system/%s.jpg" % name, images.checker(32, colour, (20, 20, 20)))
+
+
+def build_characters(pack):
+    """The shared humanoid rig, the wizard and his flame sword."""
+    rig = characters.build_rig()
+    clips = characters.Clips(rig)
+    clips.build_basic()
+    anims = characters.read_anim_names(os.path.join(HERE, "..", "..", "code", "game", "anims.h"))
+    pack.add(characters.RIG_DIR + "/animation.cfg", characters.animation_cfg(clips, anims))
+    pack.add(characters.RIG_NAME + ".gla", rig.write())
+
+    wizard = characters.build_wizard(rig)
+    d = characters.WIZARD_DIR
+    pack.add(d + "/model.glm", wizard.write())
+    pack.add(d + "/model_default.skin", wizard.skin())
+    pack.add_image(d + "/robe.jpg", images.patchwork())
+    pack.add_image(d + "/skin.jpg", images.skin())
+    pack.add_image(d + "/beard.jpg", images.beard())
+    pack.add_image(d + "/hat.jpg", images.wizard_hat())
+    pack.add_image(d + "/shoe.jpg", images.leather())
+    pack.add_image(d + "/eye.jpg", images.solid(16, (24, 20, 30), grain=2))
+
+    d = "models/weapons2/wtflame"
+    skeleton, sword = characters.build_sword(d)
+    pack.add(d + "/saber_w.gla", skeleton.write())
+    pack.add(d + "/saber_w.glm", sword.write())
+    pack.add_image(d + "/hilt.jpg", images.sword_hilt())
+    pack.add_image(d + "/blade.jpg", images.hot_steel())
+    pack.add_image("gfx/wasmtest/icon_sword.png", images.icon())
+    pack.add_image("gfx/wasmtest/icon_sword_na.png", images.icon(colour=(110, 110, 110)))
+    pack.add_image("gfx/wasmtest/flame.png", images.flame_sprite())
+
+    pack.add("sound/wasmtest/sword_on.wav", sounds.sweep(180, 520, 0.35, 0.5))
+    pack.add("sound/wasmtest/sword_off.wav", sounds.sweep(520, 160, 0.35, 0.5))
+    pack.add("sound/wasmtest/sword_loop.wav", sounds.flame_loop())
+    for i in (1, 2, 3):
+        pack.add("sound/wasmtest/swing%d.wav" % i, sounds.whoosh(0.28 + 0.04 * i, seed=i))
+        pack.add("sound/wasmtest/clash%d.wav" % i, sounds.clash(0.3 + 0.05 * i, seed=10 + i))
+        pack.add("sound/wasmtest/hit%d.wav" % i, sounds.thud(0.16 + 0.03 * i, freq=60.0 + 12 * i))
+    pack.add("sound/wasmtest/pickup.wav", sounds.blip(990, 0.1, 0.4))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -103,6 +163,8 @@ def main():
     pack = Pack()
     pack.add_static(os.path.join(HERE, "static"))
     build_ui(pack)
+    build_level(pack)
+    build_characters(pack)
 
     os.makedirs(args.out, exist_ok=True)
     pk3 = pack.write(args.out)

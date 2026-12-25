@@ -486,6 +486,7 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 				"-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain,ccall,stringToUTF8,UTF8ToString,lengthBytesUTF8,addRunDependency,removeRunDependency"
 				"-sEXPORTED_FUNCTIONS=_main,_malloc,_free"
 				-lidbfs.js
+				"--js-library=${SharedDir}/sys/sys_emscripten.js"
 				"$<$<CONFIG:Debug>:-sASSERTIONS=2>"
 				"$<$<CONFIG:Debug>:-gsource-map>"
 				)

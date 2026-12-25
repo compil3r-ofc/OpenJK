@@ -29,6 +29,7 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 //   Module.openjkPersist()                 files under fs_homepath changed
 
 #include <emscripten.h>
+#include <malloc.h>
 
 #include "qcommon/qcommon.h"
 #include "sys_local.h"
@@ -101,10 +102,13 @@ void Sys_EmscriptenExit( int code )
 {
 	emscripten_cancel_main_loop();
 	Sys_JS_Quit( code );
-	emscripten_force_exit( code );
 
-	// not reached
-	abort();
+	// Not exit(): that would run the static destructors of the game and the
+	// renderer, and those were registered once for every time the module was
+	// set up again (see Sys_EmscriptenLoadLibrary). Nothing of the program
+	// outlives the page, so all that is left to do is flush stdio.
+	fflush( NULL );
+	_Exit( code );
 }
 
 /*
@@ -128,11 +132,61 @@ MODULE LOADING
 
 The game and the renderer are wasm side modules. They are named on the
 engine's link line, so Emscripten's dynamic linker loads them before main()
-runs and never unloads them. dlopen() by bare file name returns the module
-that is already loaded.
+runs, and it never unloads anything. dlopen() by bare file name returns the
+module that is already loaded.
+
+The engine however relies on what unloading a shared library does: every
+map load unloads the game and loads it again, every vid_restart does the
+same to the renderer, and both expect to start from scratch, with their
+global variables back at their initial values. So instead of unloading, a
+module that is loaded again after having been released is put back into the
+state the dynamic linker left it in: its static data is restored from the
+module's file, its data relocations are applied and its constructors run.
+Memory the module still owned through its globals is not given back.
 
 ==============================================================
 */
+
+extern "C" int Sys_JS_RestoreModuleImage( const char *name, const char *marker );
+
+#define MAX_SIDE_MODULES 8
+
+typedef struct sideModule_s {
+	char		name[MAX_QPATH];
+	void		*handle;
+	int			users;		// loads without a matching unload
+	qboolean	released;	// has been in use: needs a fresh image before the next use
+} sideModule_t;
+
+static sideModule_t sideModules[MAX_SIDE_MODULES];
+
+/*
+=================
+Sys_EmscriptenResetModule
+=================
+*/
+static void Sys_EmscriptenResetModule( sideModule_t *module )
+{
+	typedef void ( *moduleFunc_t )( void );
+
+	const char *marker = (const char *)dlsym( module->handle, "OpenJK_ModuleImageMarker" );
+	if ( !marker || !Sys_JS_RestoreModuleImage( module->name, marker ) )
+	{
+		Com_Printf( S_COLOR_YELLOW "WARNING: could not restore the initial state of %s, it keeps the state it was left in\n", module->name );
+		return;
+	}
+
+	// same order as the dynamic linker
+	moduleFunc_t applyRelocs = (moduleFunc_t)dlsym( module->handle, "__wasm_apply_data_relocs" );
+	if ( applyRelocs )
+		applyRelocs();
+
+	moduleFunc_t callCtors = (moduleFunc_t)dlsym( module->handle, "__wasm_call_ctors" );
+	if ( callCtors )
+		callCtors();
+
+	Com_DPrintf( "%s: initial state restored\n", module->name );
+}
 
 /*
 =================
@@ -147,7 +201,37 @@ void *Sys_EmscriptenLoadLibrary( const char *name )
 	if ( base )
 		name = base + 1;
 
-	return dlopen( name, RTLD_NOW );
+	void *handle = dlopen( name, RTLD_NOW );
+	if ( !handle )
+		return NULL;
+
+	sideModule_t *module = NULL;
+	for ( int i = 0; i < MAX_SIDE_MODULES; i++ )
+	{
+		if ( !sideModules[i].name[0] )
+		{
+			module = &sideModules[i];
+			Q_strncpyz( module->name, name, sizeof( module->name ) );
+			break;
+		}
+		if ( !strcmp( sideModules[i].name, name ) )
+		{
+			module = &sideModules[i];
+			break;
+		}
+	}
+	if ( !module )
+		return handle;
+
+	module->handle = handle;
+	if ( module->users == 0 && module->released )
+	{
+		Sys_EmscriptenResetModule( module );
+		module->released = qfalse;
+	}
+	module->users++;
+
+	return handle;
 }
 
 /*
@@ -157,8 +241,21 @@ Sys_EmscriptenUnloadLibrary
 */
 void Sys_EmscriptenUnloadLibrary( void *handle )
 {
-	if ( handle )
-		dlclose( handle );
+	if ( !handle )
+		return;
+
+	for ( int i = 0; i < MAX_SIDE_MODULES; i++ )
+	{
+		sideModule_t *module = &sideModules[i];
+		if ( module->name[0] && module->handle == handle && module->users > 0 )
+		{
+			if ( --module->users == 0 )
+				module->released = qtrue;
+			break;
+		}
+	}
+
+	dlclose( handle );
 }
 
 /*
@@ -190,6 +287,13 @@ EMSCRIPTEN_KEEPALIVE void OpenJK_Exec( const char *text )
 {
 	Cbuf_AddText( text );
 	Cbuf_AddText( "\n" );
+}
+
+// Bytes of heap in use, for the memory checks of the browser tests.
+EMSCRIPTEN_KEEPALIVE unsigned int OpenJK_HeapInUse( void )
+{
+	struct mallinfo info = mallinfo();
+	return (unsigned int)info.uordblks;
 }
 
 // Current value of a cvar ("" if it does not exist). The pointer is only

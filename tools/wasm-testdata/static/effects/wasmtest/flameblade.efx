@@ -1,0 +1,37 @@
+// Flames along the blade of the wizard's sword (original test content).
+// The game plays this every frame from the sword's blade bolt while the
+// sword is lit (it lights up on the first swing); the effect's y axis runs
+// back along the blade from its base.
+Particle
+{
+	count			2 3
+	life			260 480
+	origin			-0.6 -29 -0.6	0.6 -4 0.6
+	velocity		-3 -3 10	3 3 26
+	spawnFlags		absoluteVel
+	flags			useAlpha
+	rotation		0 360
+	rotationDelta	-4 4
+	rgb
+	{
+		start		1 0.75 0.25	1 0.6 0.15
+		end			1 0.15 0	0.8 0.05 0
+		flags		linear
+	}
+	alpha
+	{
+		start		0.85 1
+		end			0
+		flags		linear
+	}
+	size
+	{
+		start		3.2 5.4
+		end			0.6 1.4
+		flags		linear
+	}
+	shaders
+	[
+		gfx/wasmtest/flame
+	]
+}

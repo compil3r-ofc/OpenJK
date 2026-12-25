@@ -2,4 +2,5 @@
 {
 	loadMenu { "ui/wt_main.menu" }
 	loadMenu { "ui/wt_popups.menu" }
+	loadMenu { "ui/wt_loadscreen.menu" }
 }

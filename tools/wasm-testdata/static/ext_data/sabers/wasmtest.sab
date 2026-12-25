@@ -1,0 +1,28 @@
+// Swords for the wasm test pack. They use the game's saber weapon with the
+// energy blade switched off, so the model is the whole weapon.
+
+wt_flamesword
+{
+	name			"Flame Sword"
+	saberType		SABER_SINGLE
+	saberModel		"models/weapons2/wtflame/saber_w.glm"
+	soundOn			"sound/wasmtest/sword_on.wav"
+	soundLoop		"sound/wasmtest/sword_loop.wav"
+	soundOff		"sound/wasmtest/sword_off.wav"
+	swingSound1		"sound/wasmtest/swing1.wav"
+	swingSound2		"sound/wasmtest/swing2.wav"
+	swingSound3		"sound/wasmtest/swing3.wav"
+	hitSound1		"sound/wasmtest/hit1.wav"
+	hitSound2		"sound/wasmtest/hit2.wav"
+	hitSound3		"sound/wasmtest/hit3.wav"
+	blockSound1		"sound/wasmtest/clash1.wav"
+	blockSound2		"sound/wasmtest/clash2.wav"
+	blockSound3		"sound/wasmtest/clash3.wav"
+	saberColor		orange
+	saberLength		30
+	saberRadius		3
+	noBlade			1
+	noManualDeactivate	1
+	throwable		0
+	bladeEffect		"wasmtest/flameblade"
+}

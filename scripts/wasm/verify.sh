@@ -5,6 +5,7 @@
 #   scripts/wasm/verify.sh
 #
 # 1. builds the native reference (same source tree) and captures its menu
+#    and the test level
 # 2. builds the WebAssembly distribution
 # 3. runs the browser smoke test against it
 # 4. compares the browser's rendering with the native reference
@@ -53,6 +54,16 @@ native_menu() {
 }
 run "native menu" native_menu
 
+step "native reference run (test level)"
+# Started the way the browser test starts it: Down and Enter in the main menu.
+native_level() {
+	XDO=$'key Down\nsleep 0.4\nkey Return' SHOTS="" NATIVE_BUILD="$NATIVE" \
+		"$ROOT/scripts/wasm/native-run.sh" "$NATIVE/test-results/level" 10 +set developer 1 >/dev/null 2>&1
+	grep -q "SV_ClientEnterWorld" "$NATIVE/test-results/level/native.log" &&
+	[ -s "$NATIVE/test-results/level/native-final.png" ]
+}
+run "native level" native_level
+
 step "WebAssembly build"
 wasm_build() {
 	mkdir -p "$WASM"
@@ -67,6 +78,8 @@ run "browser smoke test" node "$ROOT/scripts/wasm/smoke-test.mjs" "$WASM/dist" "
 step "browser vs native rendering"
 run "menu matches native" python3 "$ROOT/scripts/wasm/compare-images.py" \
 	"$NATIVE/test-results/native-final.png" "$WASM/test-results/menu.png"
+run "level matches native" python3 "$ROOT/scripts/wasm/compare-images.py" \
+	"$NATIVE/test-results/level/native-final.png" "$WASM/test-results/level.png"
 
 step "result"
 if [ ${#FAILED[@]} -eq 0 ]; then

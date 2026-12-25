@@ -273,3 +273,65 @@ def checker(size=64, a=(200, 0, 200), b=(20, 20, 20)):
     d.rectangle([0, 0, h - 1, h - 1], fill=b)
     d.rectangle([h, h, size, size], fill=b)
     return img
+
+
+def skin(size=64, seed=13):
+    return solid(size, (222, 178, 150), seed, grain=6)
+
+
+def beard(size=64, seed=14):
+    """Long white whiskers: fine vertical strands."""
+    r = _rng(seed)
+    img = Image.new("RGB", (size, size), (226, 226, 232))
+    d = ImageDraw.Draw(img)
+    for x in range(size):
+        v = r.randint(176, 250)
+        d.line([(x, 0), (x + r.randint(-2, 2), size)], fill=(v, v, min(255, v + 6)))
+    return img.filter(ImageFilter.GaussianBlur(0.4))
+
+
+def wizard_hat(size=128, seed=15):
+    """Midnight blue with gold stars and a gold band at the bottom."""
+    r = _rng(seed)
+    img = solid(size, (34, 30, 110), seed, grain=8)
+    d = ImageDraw.Draw(img)
+    for _ in range(14):
+        cx, cy = r.randrange(8, size - 8), r.randrange(6, int(size * 0.72))
+        d.polygon(_star(cx, cy, r.uniform(3.5, 6.5), r.uniform(1.5, 2.6)), fill=(250, 214, 90))
+    d.rectangle([0, int(size * 0.80), size, int(size * 0.88)], fill=(232, 186, 60))
+    return img
+
+
+def leather(size=64, seed=16):
+    return solid(size, (96, 60, 34), seed, grain=14)
+
+
+def sword_hilt(size=64, seed=17):
+    """Wrapped grip with a brass tint."""
+    img = solid(size, (150, 112, 48), seed, grain=10)
+    d = ImageDraw.Draw(img)
+    for y in range(0, size, 8):
+        d.line([(0, y), (size, y + 4)], fill=(70, 46, 22), width=2)
+    return img
+
+
+def hot_steel(size=64):
+    """Blade of the flame sword: steel glowing from the edge inwards."""
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    for y in range(size):
+        for x in range(size):
+            edge = abs(x - (size - 1) / 2) / (size / 2)
+            heat = 0.55 + 0.45 * edge
+            px[x, y] = (255, int(150 + 90 * (1 - edge) * heat), int(40 + 120 * (1 - edge)))
+    return img
+
+
+def icon(size=64, colour=(255, 150, 40)):
+    """HUD/inventory icon: a little sword."""
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.line([(14, size - 14), (size - 10, 10)], fill=colour + (255,), width=6)
+    d.line([(10, size - 26), (26, size - 10)], fill=(230, 200, 90, 255), width=5)
+    d.line([(8, size - 8), (16, size - 16)], fill=(140, 100, 50, 255), width=6)
+    return img

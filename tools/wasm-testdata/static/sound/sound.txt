@@ -1,0 +1,5 @@
+// Ambient sound sets for the wasm test pack. The engine needs this file
+// to exist; the test level uses no ambient sets.
+type ambientSet
+amsdir sound/wasmtest
+outdir sound/wasmtest

@@ -1,0 +1,10 @@
+// Placeholder HUD menu for the wasm test pack (see ui/jahud.txt).
+{
+	menuDef
+	{
+		name		"wt_hud"
+		fullScreen	0
+		rect		0 0 640 480
+		visible		0
+	}
+}

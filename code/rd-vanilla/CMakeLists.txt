@@ -154,6 +154,8 @@ if(BuildSPRdVanilla OR BuildJK2SPRdVanilla)
 		# calls rd-vanilla makes into GLES2, which Emscripten maps onto WebGL.
 		set(SPRDVanillaRendererIncludeDirectories ${SPRDVanillaRendererIncludeDirectories} "${GL4ES_INCLUDE_DIR}")
 		set(SPRDVanillaRendererLibraries ${SPRDVanillaRendererLibraries} GL)
+		# lets the engine reset this side module in place of reloading it
+		set(SPRDVanillaFiles ${SPRDVanillaFiles} "${SharedDir}/sys/sys_emscripten_module.c")
 	else()
 		find_package(OpenGL REQUIRED)
 		set(SPRDVanillaRendererIncludeDirectories ${SPRDVanillaRendererIncludeDirectories} ${OPENGL_INCLUDE_DIR})

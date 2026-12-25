@@ -1,0 +1,54 @@
+// Item table for the wasm test pack. Entries must stay in the order of the
+// game's item list; the list is read up to the first gap.
+{
+itemname		ITM_STUN_BATON_PICKUP
+classname		weapon_stun_baton
+worldmodel		models/weapons2/wtflame/saber_w.glm
+icon			gfx/wasmtest/icon_sword
+type			IT_WEAPON
+tag				WP_STUN_BATON
+count			1
+pickupsound		sound/wasmtest/pickup.wav
+min				-16 -16 -2
+max				16 16 16
+}
+
+{
+itemname		ITM_SABER_PICKUP
+classname		weapon_saber
+worldmodel		models/weapons2/wtflame/saber_w.glm
+icon			gfx/wasmtest/icon_sword
+type			IT_WEAPON
+tag				WP_SABER
+count			1
+pickupsound		sound/wasmtest/pickup.wav
+min				-16 -16 -2
+max				16 16 16
+}
+
+// The game registers these two at every level start, so they must exist.
+{
+itemname		ITM_AMMO_FORCE_PICKUP
+classname		ammo_force
+worldmodel		models/weapons2/wtflame/saber_w.glm
+icon			gfx/wasmtest/icon_sword
+type			IT_AMMO
+tag				AMMO_FORCE
+count			25
+pickupsound		sound/wasmtest/pickup.wav
+min				-8 -8 0
+max				8 8 16
+}
+
+{
+itemname		ITM_BINOCULARS_PICKUP
+classname		item_binoculars
+worldmodel		models/weapons2/wtflame/saber_w.glm
+icon			gfx/wasmtest/icon_sword
+type			IT_HOLDABLE
+tag				INV_ELECTROBINOCULARS
+count			1
+pickupsound		sound/wasmtest/pickup.wav
+min				-8 -8 0
+max				8 8 16
+}

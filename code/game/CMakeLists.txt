@@ -373,6 +373,11 @@ if(WIN32)
 	set(SPGameFiles ${SPGameFiles} ${SPGameWin32Files})
 endif(WIN32)
 
+if(EMSCRIPTEN)
+	# lets the engine reset this side module in place of reloading it
+	set(SPGameFiles ${SPGameFiles} "${SharedDir}/sys/sys_emscripten_module.c")
+endif()
+
 add_library(${SPGame} SHARED ${SPGameFiles})
 
 # Hide symbols not explicitly marked public.

@@ -12,6 +12,8 @@
 //   w=..&h=..        force the render resolution
 
 const ENGINE_SCRIPT = 'openjk_sp.wasm32.js';
+// The game and the renderer: wasm side modules the engine links at start-up.
+const SIDE_MODULES = ['jagamewasm32.so', 'rdsp-vanilla_wasm32.so'];
 const TEST_PACK = 'testpack/assets_wasmtest.pk3';
 const BASE_DIR = '/game/base';
 const HOME_DIR = '/home/openjk';
@@ -23,7 +25,8 @@ const params = new URLSearchParams(location.search);
 
 const shell = {
 	module: null,
-	log: [],
+	log: [],                 // the most recent engine output, one entry per line
+	logDropped: 0,           // how many older lines are no longer in `log`
 	state: 'idle',           // idle | loading | running | quit | error
 	error: null,
 	pickedFiles: [],
@@ -36,6 +39,7 @@ window.openjk = {
 	shell,
 	exec: (text) => shell.module.ccall('OpenJK_Exec', null, ['string'], [text]),
 	cvar: (name) => shell.module.ccall('OpenJK_Cvar', 'string', ['string'], [name]),
+	heapInUse: () => shell.module.ccall('OpenJK_HeapInUse', 'number', [], []) >>> 0,
 	persist: () => persistNow(),
 };
 
@@ -44,7 +48,10 @@ window.openjk = {
 function log(line) {
 	shell.log.push(line);
 	if (shell.log.length > MAX_LOG_LINES) {
-		shell.log.splice(0, shell.log.length - MAX_LOG_LINES);
+		// drop in blocks rather than one line at a time
+		const excess = shell.log.length - MAX_LOG_LINES + MAX_LOG_LINES / 4;
+		shell.log.splice(0, excess);
+		shell.logDropped += excess;
 	}
 	if ($('log-dialog').open) {
 		renderLog();
@@ -198,6 +205,17 @@ async function startEngine(files) {
 	setStatus('Loading the engine');
 	await loadScript(ENGINE_SCRIPT);
 
+	// The engine needs the bytes of its side modules a second time when it
+	// starts one of them afresh (new map, video restart), so download them
+	// here and let the dynamic linker take them from memory.
+	const sideModules = {};
+	const sideModuleUrls = {};
+	for (const name of SIDE_MODULES) {
+		sideModules[name] = await fetchBytes(name, name);
+		sideModuleUrls[name] = URL.createObjectURL(new Blob([sideModules[name]], { type: 'application/wasm' }));
+	}
+	setStatus('Starting the engine');
+
 	const canvas = $('canvas');
 	const size = renderSize();
 
@@ -206,7 +224,8 @@ async function startEngine(files) {
 		noInitialRun: true,
 		print: log,
 		printErr: log,
-		locateFile: (path) => path,
+		locateFile: (path) => sideModuleUrls[path] || path,
+		openjkSideModules: sideModules,
 		// hooks called by the engine, see shared/sys/sys_emscripten.cpp
 		openjkOnError: (message, logText) => showError('The engine stopped', message, logText),
 		openjkOnQuit: (code) => {
@@ -222,6 +241,9 @@ async function startEngine(files) {
 		openjkPersist: persistSoon,
 	});
 	shell.module = module;
+	for (const url of Object.values(sideModuleUrls)) {
+		URL.revokeObjectURL(url);
+	}
 
 	const { FS } = module;
 	FS.mkdirTree(BASE_DIR);

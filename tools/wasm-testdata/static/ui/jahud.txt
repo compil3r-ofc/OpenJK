@@ -1,0 +1,5 @@
+// HUD menu list for the wasm test pack. The pack's default.cfg selects the
+// engine's built-in text HUD (cg_hudFiles 1); this list still has to exist.
+{
+	loadMenu { "ui/wt_hud.menu" }
+}

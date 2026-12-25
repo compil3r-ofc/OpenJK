@@ -1,0 +1,53 @@
+// Loading screen of the OpenJK wasm test pack. Original content.
+// The game draws the item called "background" itself and then paints the
+// rest of this menu over it while a level loads.
+{
+	menuDef
+	{
+		name			"loadscreen"
+		fullScreen		1
+		rect			0 0 640 480
+		visible			0
+
+		itemDef
+		{
+			name		background
+			rect		0 0 640 480
+			style		WINDOW_STYLE_SHADER
+			background	"gfx/wasmtest/menu_bg"
+			forecolor	0.55 0.55 0.55 1
+			visible		1
+			decoration
+		}
+
+		itemDef
+		{
+			name		title
+			rect		0 180 640 40
+			type		ITEM_TYPE_TEXT
+			text		"Loading the test level"
+			font		3
+			textscale	1.1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	320
+			forecolor	1 0.9 0.5 1
+			visible		1
+			decoration
+		}
+
+		itemDef
+		{
+			name		hint
+			rect		0 236 640 24
+			type		ITEM_TYPE_TEXT
+			text		"W A S D to move, mouse to look and swing, Space to jump"
+			font		2
+			textscale	0.8
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	320
+			forecolor	0.8 0.8 0.9 1
+			visible		1
+			decoration
+		}
+	}
+}

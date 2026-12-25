@@ -1,0 +1,16 @@
+// Weapon table for the wasm test pack. The only weapon is the sword, which
+// uses the game's saber slot (see ext_data/sabers/wasmtest.sab).
+{
+weapontype		WP_NONE
+weaponclass		weapon_none
+}
+
+{
+weapontype		WP_SABER
+weaponclass		weapon_saber
+weaponmodel		models/weapons2/wtflame/saber_w.glm
+weaponicon		gfx/wasmtest/icon_sword
+firetime		100
+range			8192
+selectsound		sound/wasmtest/sword_on.wav
+}

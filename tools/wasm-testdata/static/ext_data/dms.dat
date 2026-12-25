@@ -1,0 +1,8 @@
+// Dynamic music table for the wasm test pack: no music, so both lists are empty.
+musicfiles
+{
+}
+
+levelmusic
+{
+}
