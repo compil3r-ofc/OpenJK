@@ -35,6 +35,18 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #		define Sys_LoadFunction(h,fn) dlsym(h,fn)
 #		define Sys_LibraryError() dlerror()
 #	endif
+#elif defined(__EMSCRIPTEN__)
+// The game and renderer are wasm side modules that are loaded together with
+// the engine. See sys_emscripten.cpp.
+#	include <SDL.h>
+#	include <dlfcn.h>
+void *Sys_EmscriptenLoadLibrary( const char *name );
+void Sys_EmscriptenUnloadLibrary( void *handle );
+#	define Sys_LoadLibrary(f) Sys_EmscriptenLoadLibrary(f)
+#	define Sys_UnloadLibrary(h) Sys_EmscriptenUnloadLibrary(h)
+#	define Sys_LoadFunction(h,fn) dlsym(h,fn)
+#	define Sys_LibraryError() Sys_EmscriptenLibraryError()
+const char *Sys_EmscriptenLibraryError( void );
 #else
 #	include <SDL.h>
 #	include <SDL_loadso.h>

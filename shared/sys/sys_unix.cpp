@@ -48,6 +48,13 @@ static char homePath[ MAX_OSPATH ] = { 0 };
 // MAX_SEARCH_PATHS limit.
 #define MAX_OPEN_FILES	4096
 
+#if defined(__EMSCRIPTEN__)
+void Sys_PlatformInit( int argc, char *argv[] )
+{
+	// No signals, terminal or file descriptor limits in a browser.
+	stdinIsATTY = qfalse;
+}
+#else
 void Sys_PlatformInit( int argc, char *argv[] )
 {
 	const char* term = getenv( "TERM" );
@@ -82,6 +89,7 @@ void Sys_PlatformInit( int argc, char *argv[] )
 		Com_Printf("Warning: Failed to raise open file limit. %s\n", strerror(errno));
 	}
 }
+#endif
 
 void Sys_PlatformExit( void )
 {
@@ -162,12 +170,16 @@ bool Sys_RandomBytes( byte *string, int len )
  */
 char *Sys_GetCurrentUser( void )
 {
+#if defined(__EMSCRIPTEN__)
+	return "player";
+#else
 	struct passwd *p;
 
 	if ( (p = getpwuid( getuid() )) == NULL ) {
 		return "player";
 	}
 	return p->pw_name;
+#endif
 }
 
 #define MEM_THRESHOLD 96*1024*1024
@@ -393,6 +405,12 @@ void Sys_Sleep( int msec )
 	if( msec == 0 )
 		return;
 
+#if defined(__EMSCRIPTEN__)
+	// The engine runs on the browser's main thread, which must not block.
+	// Frames are paced by requestAnimationFrame instead.
+	return;
+#endif
+
 	if( stdinIsATTY )
 	{
 		fd_set fdset;
@@ -480,6 +498,15 @@ Sys_DefaultHomePath
 char *Sys_DefaultHomePath(void)
 {
 	return NULL;
+}
+#elif defined(__EMSCRIPTEN__)
+char *Sys_DefaultHomePath(void)
+{
+	// The web shell mounts persistent (IndexedDB backed) storage here.
+	if ( !homePath[0] )
+		Q_strncpyz( homePath, "/home/openjk", sizeof( homePath ) );
+
+	return homePath;
 }
 #elif defined(MACOS_X)
 char *Sys_DefaultHomePath(void)

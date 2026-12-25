@@ -47,7 +47,7 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 
 	#    Dependencies
 
-	if (NOT WIN32)
+	if (NOT WIN32 AND NOT EMSCRIPTEN)
 		# OpenGL
 		find_package(OpenGL REQUIRED)
 		set(SPEngineIncludeDirectories ${SPEngineIncludeDirectories} ${OPENGL_INCLUDE_DIR})
@@ -97,6 +97,8 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 			${SPEngineIncludeDirectories}
 			${OpenJKLibDir}/SDL2/include
 			)
+	elseif(EMSCRIPTEN)
+		# SDL2 comes from Emscripten's port system; see add_sp_project below.
 	else()
 		find_package(SDL2 REQUIRED CONFIG)
 		if (TARGET SDL2::SDL2)
@@ -354,6 +356,15 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 			"${SharedDir}/sys/sys_win32.cpp"
 			"${SharedDir}/sys/con_passive.cpp"
 			)
+	elseif(EMSCRIPTEN)
+		# Emscripten's POSIX emulation covers sys_unix.cpp; sys_emscripten.cpp
+		# adds the hooks into the hosting web page.
+		set(SPEngineSysFiles
+			${SPEngineSysFiles}
+			"${SharedDir}/sys/sys_unix.cpp"
+			"${SharedDir}/sys/sys_emscripten.cpp"
+			"${SharedDir}/sys/con_passive.cpp"
+			)
 	else()
 		set(SPEngineSysFiles
 			${SPEngineSysFiles}
@@ -443,9 +454,49 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 		if(SPEngineLibraries)
 			target_link_libraries(${ProjectName} ${SPEngineLibraries})
 		endif(SPEngineLibraries)
+
+		if(EMSCRIPTEN)
+			# The engine is the Emscripten "main module".  The game and renderer
+			# are side modules named on the link line, so the runtime loads and
+			# links them before main() and dlopen() simply finds them loaded.
+			target_compile_options(${ProjectName} PRIVATE --use-port=sdl2)
+			target_link_libraries(${ProjectName} ${ARGN})
+			target_link_options(${ProjectName} PRIVATE
+				--use-port=sdl2
+				-sMAIN_MODULE=2
+				-sALLOW_MEMORY_GROWTH=1
+				-sINITIAL_MEMORY=268435456
+				-sMAXIMUM_MEMORY=4294967296
+				-sSTACK_SIZE=8388608
+				-sALLOW_TABLE_GROWTH=1
+				# gl4es draws from client-side arrays, which WebGL does not have:
+				# Emscripten's GLES emulation copies them into buffers per draw.
+				# The ES3 level of that emulation is needed because rd-vanilla
+				# uses 32 bit indices, which the ES2 level rejects.  The context
+				# itself stays WebGL 1 (see sdl_window.cpp).
+				-sFULL_ES3=1
+				-sMIN_WEBGL_VERSION=1
+				-sMAX_WEBGL_VERSION=2
+				-sGL_ENABLE_GET_PROC_ADDRESS=1
+				-sFORCE_FILESYSTEM=1
+				-sEXIT_RUNTIME=1
+				-sENVIRONMENT=web
+				-sMODULARIZE=1
+				-sEXPORT_NAME=createOpenJK
+				"-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain,ccall,stringToUTF8,UTF8ToString,lengthBytesUTF8,addRunDependency,removeRunDependency"
+				"-sEXPORTED_FUNCTIONS=_main,_malloc,_free"
+				-lidbfs.js
+				"$<$<CONFIG:Debug>:-sASSERTIONS=2>"
+				"$<$<CONFIG:Debug>:-gsource-map>"
+				)
+		endif()
 	endfunction(add_sp_project)
 	if(BuildSPEngine)
-		add_sp_project(${SPEngine} "SP Client" ${SPDir} ${JKAInstallDir} ${JKASPClientComponent})
+		if(EMSCRIPTEN)
+			add_sp_project(${SPEngine} "SP Client" ${SPDir} ${JKAInstallDir} ${JKASPClientComponent} ${SPGame} ${SPRDVanillaRenderer})
+		else()
+			add_sp_project(${SPEngine} "SP Client" ${SPDir} ${JKAInstallDir} ${JKASPClientComponent})
+		endif()
 	endif(BuildSPEngine)
 	if(BuildJK2SPEngine)
 		set(SPEngineDefines ${SPEngineDefines} "JK2_MODE")

@@ -83,6 +83,14 @@ if(APPLE)
   set(UseInternalPNGDefault  ON)
 endif()
 
+# WebAssembly (Emscripten): there are no system libraries, so always build the
+# bundled zlib/libpng/libjpeg.  SDL2 comes from Emscripten's own port.
+if(EMSCRIPTEN)
+  set(UseInternalZlibDefault ON)
+  set(UseInternalPNGDefault  ON)
+  set(UseInternalJPEGDefault ON)
+endif()
+
 option(UseInternalOpenAL "If set, use bundled OpenAL."  ${UseInternalOpenALDefault})
 option(UseInternalZlib   "If set, use bundled zlib."    ${UseInternalZlibDefault})
 option(UseInternalPNG    "If set, use bundled libpng."  ${UseInternalPNGDefault})
@@ -116,7 +124,10 @@ endif()
 #=============================================================================
 # ${Architecture} must match ARCH_STRING in q_platform.h,
 # and is used in DLL names (jagamex86.dll, jagamex86.dylib, jagamei386.so).
-if(WIN32)
+if(EMSCRIPTEN)
+	set(X86 OFF)
+	set(Architecture "wasm32")
+elseif(WIN32)
 	set(X86 ON)
 	if(CMAKE_SIZEOF_VOID_P MATCHES "8")
 		set(Architecture "x86_64")
@@ -273,6 +284,24 @@ elseif (("${CMAKE_C_COMPILER_ID}" STREQUAL "GNU") OR ("${CMAKE_C_COMPILER_ID}" M
 	# enable somewhat modern C++
 	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11")
 
+	if(EMSCRIPTEN)
+		# - Com_Error unwinds with a C++ throw, and the bundled libpng/libjpeg use
+		#   setjmp/longjmp: use native wasm exception handling for both.
+		# - The engine, game and renderer stay separate modules (main module plus
+		#   two side modules), so everything is position independent.
+		# - Z_HAVE_UNISTD_H: makes every user of the bundled zlib headers agree
+		#   that z_off_t is off_t (64 bit).  Without it C and C++ sources pick
+		#   different widths, and a call through the mismatched prototype traps
+		#   in WebAssembly.  It also gives zlib's gz* code its <unistd.h>.
+		set(OPENJK_EMSCRIPTEN_FLAGS "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -fPIC -DZ_HAVE_UNISTD_H")
+		set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OPENJK_EMSCRIPTEN_FLAGS}")
+		set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OPENJK_EMSCRIPTEN_FLAGS}")
+		add_link_options(-fwasm-exceptions -sSUPPORT_LONGJMP=wasm)
+		# Release builds: -O2 keeps link times and code size reasonable.
+		set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG")
+		set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
+	endif()
+
 	if("${CMAKE_C_COMPILER_ID}" STREQUAL "GNU")
 		set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall")
 		set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-comment")
@@ -410,6 +439,32 @@ endif()
 
 # Always use bundled minizip (sets MINIZIP_{LIBRARIES,INCLUDE_DIR})
 add_subdirectory(lib/minizip)
+
+if(EMSCRIPTEN)
+	# gl4es (MIT): OpenGL 1.x/2.x to GLES2 translation layer for the renderer.
+	# Pinned to a known-good commit; override GL4ES_SOURCE_DIR to use a local copy.
+	set(GL4ES_GIT_TAG "afa2a3466a91b6e84c284e95e7586107c4cbd869" CACHE STRING "gl4es commit to build")
+	set(NOX11 ON CACHE BOOL "" FORCE)
+	set(NOEGL ON CACHE BOOL "" FORCE)
+	set(STATICLIB ON CACHE BOOL "" FORCE)
+	set(NO_GBM ON CACHE BOOL "" FORCE)
+	set(DEFAULT_ES 2 CACHE STRING "" FORCE)
+	if(GL4ES_SOURCE_DIR)
+		add_subdirectory("${GL4ES_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/gl4es" EXCLUDE_FROM_ALL)
+		set(GL4ES_INCLUDE_DIR "${GL4ES_SOURCE_DIR}/include")
+	else()
+		include(FetchContent)
+		FetchContent_Declare(gl4es
+			GIT_REPOSITORY https://github.com/ptitSeb/gl4es.git
+			GIT_TAG ${GL4ES_GIT_TAG})
+		FetchContent_GetProperties(gl4es)
+		if(NOT gl4es_POPULATED)
+			FetchContent_Populate(gl4es)
+			add_subdirectory("${gl4es_SOURCE_DIR}" "${gl4es_BINARY_DIR}" EXCLUDE_FROM_ALL)
+		endif()
+		set(GL4ES_INCLUDE_DIR "${gl4es_SOURCE_DIR}/include")
+	endif()
+endif()
 
 # Add projects
 add_subdirectory(${SPDir})

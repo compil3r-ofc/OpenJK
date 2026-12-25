@@ -25,6 +25,15 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 #if defined( __LINT__ )
 #	include <GL/gl.h>
+#elif defined( __EMSCRIPTEN__ )
+// gl4es: desktop OpenGL on top of the GLES2 that WebGL provides. Its header
+// renames every entry point (glBegin -> gl4es_glBegin), so nothing here
+// collides with Emscripten's own GLES symbols.
+#	include <GL/gl.h>
+#	include <gl4esinit.h>
+#	if !defined( USE_MGL_NAMESPACE )
+#		error "GL/gl.h did not come from gl4es; check the include path order"
+#	endif
 #elif defined( _WIN32 )
 #	include <windows.h>
 #	include <GL/gl.h>

@@ -148,6 +148,10 @@ void WIN_Present( window_t *window )
 	{
 		SDL_GL_SwapWindow(screen);
 
+#ifndef __EMSCRIPTEN__
+		// A browser presents the canvas on its own vsync. SDL's swap
+		// interval call would move the frame callback off
+		// requestAnimationFrame, so it is left alone there.
 		if ( r_swapInterval->modified )
 		{
 			r_swapInterval->modified = qfalse;
@@ -156,7 +160,13 @@ void WIN_Present( window_t *window )
 				Com_DPrintf( "SDL_GL_SetSwapInterval failed: %s\n", SDL_GetError() );
 			}
 		}
+#endif
 	}
+
+#ifdef __EMSCRIPTEN__
+	// Fullscreen is handled by the web page (it needs a user gesture).
+	r_fullscreen->modified = qfalse;
+#endif
 
 	if ( r_fullscreen->modified )
 	{
@@ -522,6 +532,13 @@ static rserr_t GLimp_SetMode(glconfig_t *glConfig, const windowDesc_t *windowDes
 			SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, samples ? 1 : 0 );
 			SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, samples );
 
+#ifdef __EMSCRIPTEN__
+			// The context is WebGL 1, which is OpenGL ES 2.0. The renderer
+			// reaches it through a translation layer (gl4es).
+			SDL_GL_SetAttribute( SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES );
+			SDL_GL_SetAttribute( SDL_GL_CONTEXT_MAJOR_VERSION, 2 );
+			SDL_GL_SetAttribute( SDL_GL_CONTEXT_MINOR_VERSION, 0 );
+#else
 			if ( windowDesc->gl.majorVersion )
 			{
 				int compactVersion = windowDesc->gl.majorVersion * 100 + windowDesc->gl.minorVersion * 10;
@@ -551,6 +568,7 @@ static rserr_t GLimp_SetMode(glconfig_t *glConfig, const windowDesc_t *windowDes
 					SDL_GL_SetAttribute( SDL_GL_CONTEXT_PROFILE_MASK, profile );
 				}
 			}
+#endif
 
 			if ( windowDesc->gl.contextFlags & GLCONTEXT_DEBUG )
 			{
@@ -611,10 +629,12 @@ static rserr_t GLimp_SetMode(glconfig_t *glConfig, const windowDesc_t *windowDes
 				continue;
 			}
 
+#ifndef __EMSCRIPTEN__
 			if ( SDL_GL_SetSwapInterval( r_swapInterval->integer ) == -1 )
 			{
 				Com_DPrintf( "SDL_GL_SetSwapInterval failed: %s\n", SDL_GetError() );
 			}
+#endif
 
 			glConfig->colorBits = testColorBits;
 			glConfig->depthBits = testDepthBits;
@@ -706,6 +726,12 @@ static qboolean GLimp_StartDriverAndSetMode(glconfig_t *glConfig, const windowDe
 		r_fullscreen->modified = qfalse;
 		fullscreen = qfalse;
 	}
+
+#ifdef __EMSCRIPTEN__
+	// The canvas is the window. Going fullscreen is the web page's job.
+	fullscreen = qfalse;
+	noborder = qfalse;
+#endif
 
 	err = GLimp_SetMode(glConfig, windowDesc, CLIENT_WINDOW_TITLE, mode, fullscreen, noborder);
 

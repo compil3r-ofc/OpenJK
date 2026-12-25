@@ -46,3 +46,10 @@ struct UnpackDLLResult
 
 UnpackDLLResult Sys_UnpackDLL( const char *name );
 bool Sys_DLLNeedsUnpacking();
+
+#ifdef __EMSCRIPTEN__
+/* sys_emscripten.cpp */
+void		Sys_EmscriptenReportError( const char *error );
+void		NORETURN Sys_EmscriptenExit( int code );
+void		Sys_PersistFiles( void );
+#endif

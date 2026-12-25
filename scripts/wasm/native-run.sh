@@ -14,8 +14,8 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NATIVE_BUILD="${NATIVE_BUILD:-$ROOT/build-native}"
 TESTPACK="${TESTPACK:-$NATIVE_BUILD/testpack}"
-OUT="$1"; SECS="$2"; shift 2
-mkdir -p "$OUT"
+mkdir -p "$1"
+OUT="$(cd "$1" && pwd)"; SECS="$2"; shift 2
 RUN="$NATIVE_BUILD/run"
 mkdir -p "$RUN"
 ln -sf "$NATIVE_BUILD/openjk_sp.x86_64" "$RUN/"

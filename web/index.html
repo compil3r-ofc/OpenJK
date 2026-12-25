@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenJK WebAssembly</title>
+<link rel="stylesheet" href="openjk.css">
+</head>
+<body>
+
+<main id="launcher">
+	<h1>OpenJK <span>WebAssembly</span></h1>
+	<p class="lede">Jedi Academy single player, running in your browser.</p>
+
+	<section class="choices">
+		<article>
+			<h2>Test level</h2>
+			<p>A small original level that ships with this build: a wizard, a flame sword and a skeleton. No game files needed.</p>
+			<button id="play-test" type="button">Play the test level</button>
+		</article>
+		<article>
+			<h2>Your copy of Jedi Academy</h2>
+			<p>Pick the <code>.pk3</code> files from your own <code>GameData/base</code> folder. They are read on this computer and are not uploaded anywhere.</p>
+			<label class="file-button">
+				Choose pk3 files
+				<input id="pick-files" type="file" accept=".pk3" multiple hidden>
+			</label>
+			<p id="picked" class="note" hidden></p>
+			<button id="play-files" type="button" hidden>Start the game</button>
+		</article>
+	</section>
+
+	<p id="status" class="status" role="status"></p>
+	<p class="note">Keyboard and mouse only. Click the game to capture the mouse; press Esc to release it.</p>
+</main>
+
+<div id="stage" hidden>
+	<canvas id="canvas" tabindex="-1"></canvas>
+	<div class="stage-bar">
+		<button id="fullscreen" type="button">Fullscreen</button>
+		<button id="show-log" type="button">Log</button>
+	</div>
+</div>
+
+<dialog id="log-dialog">
+	<h2>Engine log</h2>
+	<pre id="log"></pre>
+	<form method="dialog"><button>Close</button></form>
+</dialog>
+
+<dialog id="error-dialog">
+	<h2 id="error-title">The engine stopped</h2>
+	<p id="error-message"></p>
+	<pre id="error-log"></pre>
+	<form method="dialog">
+		<button id="error-reload" type="button">Reload the page</button>
+		<button>Close</button>
+	</form>
+</dialog>
+
+<script type="module" src="openjk.js"></script>
+</body>
+</html>

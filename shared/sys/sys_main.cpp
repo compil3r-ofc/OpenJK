@@ -32,6 +32,10 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "sys_public.h"
 #include "con_local.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 static char binaryPath[ MAX_OSPATH ] = { 0 };
 static char installPath[ MAX_OSPATH ] = { 0 };
 
@@ -184,10 +188,14 @@ static void NORETURN Sys_Exit( int ex ) {
 
 	CON_Shutdown();
 
+#ifdef __EMSCRIPTEN__
+	Sys_EmscriptenExit( ex );
+#else
     exit( ex );
+#endif
 }
 
-#if !defined(DEDICATED)
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__)
 static void Sys_ErrorDialog( const char *error )
 {
 	time_t rawtime;
@@ -247,7 +255,9 @@ void NORETURN QDECL Sys_Error( const char *error, ... )
 	// Only print Sys_ErrorDialog for client binary. The dedicated
 	// server binary is meant to be a command line program so you would
 	// expect to see the error printed.
-#if !defined(DEDICATED)
+#if defined(__EMSCRIPTEN__)
+	Sys_EmscriptenReportError( string );
+#elif !defined(DEDICATED)
 	Sys_ErrorDialog( string );
 #endif
 
@@ -309,6 +319,12 @@ void *Sys_LoadDll( const char *name, qboolean useSystemLib )
 		Com_Printf( S_COLOR_YELLOW "WARNING: Rejecting DLL named \"%s\"", name );
 		return NULL;
 	}
+
+#ifdef __EMSCRIPTEN__
+	// Modules are wasm side modules that were linked against the engine and
+	// loaded with it. The dynamic linker knows them by bare file name.
+	useSystemLib = qtrue;
+#endif
 
 	if ( useSystemLib )
 	{
@@ -563,6 +579,12 @@ void *Sys_LoadSPGameDll( const char *name, GetGameAPIProc **GetGameAPI )
     libHandle = Sys_LoadMachOBundle( filename );
 #endif
 
+#ifdef __EMSCRIPTEN__
+	// The game is a wasm side module that was loaded with the engine; the
+	// dynamic linker knows it by bare file name.
+	libHandle = Sys_LoadLibrary( filename );
+#endif
+
 	if (!libHandle) {
 		char *basepath = Cvar_VariableString( "fs_basepath" );
 		char *homepath = Cvar_VariableString( "fs_homepath" );
@@ -734,6 +756,26 @@ char *Sys_StripAppBundle( char *dir )
 }
 #endif
 
+#ifdef __EMSCRIPTEN__
+// The web shell places game data below this directory of the in-memory
+// filesystem (pk3 files go in /game/base).
+#	define DEFAULT_BASEDIR "/game"
+
+/*
+=================
+Sys_EmscriptenFrame
+
+Called by the browser once per display refresh. Frames cannot be run from a
+loop because the browser only presents, and only delivers input, when the
+engine returns to it.
+=================
+*/
+static void Sys_EmscriptenFrame( void )
+{
+	Com_Frame();
+}
+#endif
+
 #ifndef DEFAULT_BASEDIR
 #	ifdef MACOS_X
 #		define DEFAULT_BASEDIR Sys_StripAppBundle(Sys_BinaryPath())
@@ -759,7 +801,11 @@ int main ( int argc, char* argv[] )
 		argc = 1;
 #endif
 
+#ifdef __EMSCRIPTEN__
+	Sys_SetBinaryPath( DEFAULT_BASEDIR );
+#else
 	Sys_SetBinaryPath( Sys_Dirname( argv[ 0 ] ) );
+#endif
 	Sys_SetDefaultInstallPath( DEFAULT_BASEDIR );
 
 	// Concatenate the command line for passing to Com_Init
@@ -788,6 +834,12 @@ int main ( int argc, char* argv[] )
 
 	Com_Printf( "SDL Version Compiled: %d.%d.%d\n", compiled.major, compiled.minor, compiled.patch );
 	Com_Printf( "SDL Version Linked: %d.%d.%d\n", linked.major, linked.minor, linked.patch );
+#endif
+
+#ifdef __EMSCRIPTEN__
+	// Hand control to the browser. With fps 0 the callback is driven by
+	// requestAnimationFrame; this call does not return.
+	emscripten_set_main_loop( Sys_EmscriptenFrame, 0, 1 );
 #endif
 
 	// main game loop

@@ -684,6 +684,72 @@ static void GLimp_InitExtensions( void )
 #endif
 }
 
+#ifdef __EMSCRIPTEN__
+/*
+** gl4es glue
+**
+** rd-vanilla is written against desktop OpenGL 1.x. In a browser it runs on
+** gl4es, which is linked into this module and translates to the GLES2 calls
+** that Emscripten maps onto WebGL. Extensions and entry points therefore have
+** to be looked up in gl4es and not in the browser's context, which is what
+** the engine's own lookups would give us.
+*/
+extern "C" void *emscripten_GetProcAddress( const char *name );
+
+static void R_GL4ES_GetMainFBSize( int *width, int *height )
+{
+	*width = glConfig.vidWidth;
+	*height = glConfig.vidHeight;
+}
+
+static void *R_GL4ES_GetProcAddress( const char *name )
+{
+	return gl4es_GetProcAddress( name );
+}
+
+static qboolean R_GL4ES_ExtensionSupported( const char *extension )
+{
+	const char *extensions = (const char *)qglGetString( GL_EXTENSIONS );
+	const size_t len = strlen( extension );
+
+	if ( !extensions || !len )
+		return qfalse;
+
+	// whole-word search: GL_EXT_foo must not match GL_EXT_foo2
+	for ( const char *p = extensions; ( p = strstr( p, extension ) ) != NULL; p += len )
+	{
+		if ( ( p == extensions || p[-1] == ' ' ) && ( p[len] == ' ' || p[len] == '\0' ) )
+			return qtrue;
+	}
+
+	return qfalse;
+}
+
+static void R_InitGL4ES( void )
+{
+	static qboolean initialized = qfalse;
+
+	if ( !initialized )
+	{
+		// gl4es is configured through environment variables. These are the
+		// defaults for this renderer; the page can override them.
+		//
+		// ARB assembly programs are only used for the dynamic glow effect,
+		// and gl4es cannot translate the ones rd-vanilla ships. Not exposing
+		// the extension turns glow off cleanly.
+		setenv( "LIBGL_NOARBPROGRAM", "1", 0 );
+
+		set_getprocaddress( emscripten_GetProcAddress );
+		set_getmainfbsize( R_GL4ES_GetMainFBSize );
+		initialize_gl4es();
+		initialized = qtrue;
+	}
+
+	ri.GL_GetProcAddress = R_GL4ES_GetProcAddress;
+	ri.GL_ExtensionSupported = R_GL4ES_ExtensionSupported;
+}
+#endif
+
 /*
 ** InitOpenGL
 **
@@ -711,6 +777,11 @@ static void InitOpenGL( void )
 		memset(&glConfig, 0, sizeof(glConfig));
 
 		window = ri.WIN_Init(&windowDesc, &glConfig);
+
+#ifdef __EMSCRIPTEN__
+		// the WebGL context exists now; bring up the GL translation layer
+		R_InitGL4ES();
+#endif
 
 		// get our config strings
 		glConfig.vendor_string = (const char *)qglGetString (GL_VENDOR);
