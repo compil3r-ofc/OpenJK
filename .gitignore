@@ -194,3 +194,8 @@ compile_commands.json
 #############
 [Bb]uild*/
 cmake-build-*
+
+# WebAssembly port build output
+/build-native/
+/build-wasm/
+__pycache__/

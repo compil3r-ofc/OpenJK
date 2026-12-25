@@ -1,0 +1,5 @@
+// Menu files for the wasm test pack (in-game set)
+{
+	loadMenu { "ui/wt_ingame.menu" }
+	loadMenu { "ui/wt_popups.menu" }
+}

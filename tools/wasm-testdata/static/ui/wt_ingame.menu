@@ -1,0 +1,127 @@
+// In-game (escape) menu of the OpenJK wasm test pack. Original content.
+{
+	assetGlobalDef
+	{
+		smallFont		"ocr_a" 18
+		mediumFont		"ergoec" 18
+		bigFont			"anewhope" 20
+		cursor			"gfx/wasmtest/cursor"
+		gradientBar		"gfx/wasmtest/gradient"
+		itemFocusSound	"sound/wasmtest/ui_focus.wav"
+		menuEnterSound	"sound/wasmtest/ui_enter.wav"
+		menuExitSound	"sound/wasmtest/ui_exit.wav"
+		menuBuzzSound	"sound/wasmtest/ui_buzz.wav"
+		focuscolor		1 0.85 0.3 1
+	}
+
+	menuDef
+	{
+		name			"ingameMainMenu"
+		fullScreen		0
+		rect			170 120 300 240
+		visible			1
+		focuscolor		1 0.85 0.3 1
+		style			WINDOW_STYLE_FILLED
+		backcolor		0.05 0.03 0.12 0.85
+		border			1
+		bordercolor		0.7 0.6 0.2 1
+		onESC
+		{
+			close		all
+		}
+
+		itemDef
+		{
+			name		title
+			rect		0 14 300 24
+			type		ITEM_TYPE_TEXT
+			text		"Paused"
+			font		3
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	150
+			forecolor	1 0.9 0.5 1
+			visible		1
+			decoration
+		}
+
+		itemDef
+		{
+			name		resume
+			rect		40 60 220 30
+			type		ITEM_TYPE_BUTTON
+			text		"Resume"
+			font		2
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	110
+			textaligny	4
+			forecolor	0.9 0.9 1 1
+			visible		1
+			action
+			{
+				close	all
+			}
+		}
+
+		itemDef
+		{
+			name		save
+			rect		40 96 220 30
+			type		ITEM_TYPE_BUTTON
+			text		"Quick save"
+			font		2
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	110
+			textaligny	4
+			forecolor	0.9 0.9 1 1
+			visible		1
+			action
+			{
+				close	all
+				exec	"save quik"
+			}
+		}
+
+		itemDef
+		{
+			name		load
+			rect		40 132 220 30
+			type		ITEM_TYPE_BUTTON
+			text		"Quick load"
+			font		2
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	110
+			textaligny	4
+			forecolor	0.9 0.9 1 1
+			visible		1
+			action
+			{
+				close	all
+				exec	"load quik"
+			}
+		}
+
+		itemDef
+		{
+			name		leave
+			rect		40 168 220 30
+			type		ITEM_TYPE_BUTTON
+			text		"Leave level"
+			font		2
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	110
+			textaligny	4
+			forecolor	0.9 0.9 1 1
+			visible		1
+			action
+			{
+				close	all
+				exec	"disconnect"
+			}
+		}
+	}
+}

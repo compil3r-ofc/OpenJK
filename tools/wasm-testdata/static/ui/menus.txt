@@ -1,0 +1,5 @@
+// Menu files for the wasm test pack (shell / main menu set)
+{
+	loadMenu { "ui/wt_main.menu" }
+	loadMenu { "ui/wt_popups.menu" }
+}

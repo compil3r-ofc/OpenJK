@@ -1,0 +1,154 @@
+// Main menu of the OpenJK wasm test pack. Original content.
+{
+	assetGlobalDef
+	{
+		smallFont		"ocr_a" 18
+		mediumFont		"ergoec" 18
+		bigFont			"anewhope" 20
+		cursor			"gfx/wasmtest/cursor"
+		gradientBar		"gfx/wasmtest/gradient"
+		itemFocusSound	"sound/wasmtest/ui_focus.wav"
+		menuEnterSound	"sound/wasmtest/ui_enter.wav"
+		menuExitSound	"sound/wasmtest/ui_exit.wav"
+		menuBuzzSound	"sound/wasmtest/ui_buzz.wav"
+		focuscolor		1 0.85 0.3 1
+	}
+
+	menuDef
+	{
+		name			"mainMenu"
+		fullScreen		1
+		rect			0 0 640 480
+		visible			1
+		focuscolor		1 0.85 0.3 1
+		descColor		1 1 1 1
+
+		itemDef
+		{
+			name		background
+			rect		0 0 640 480
+			style		WINDOW_STYLE_SHADER
+			background	"gfx/wasmtest/menu_bg"
+			forecolor	1 1 1 1
+			visible		1
+			decoration
+		}
+
+		itemDef
+		{
+			name		title
+			rect		0 60 640 40
+			type		ITEM_TYPE_TEXT
+			text		"OpenJK WebAssembly"
+			font		3
+			textscale	1.4
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	320
+			forecolor	1 0.9 0.5 1
+			visible		1
+			decoration
+		}
+
+		itemDef
+		{
+			name		subtitle
+			rect		0 110 640 24
+			type		ITEM_TYPE_TEXT
+			text		"stand-in test pack"
+			font		2
+			textscale	0.9
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	320
+			forecolor	0.8 0.8 0.9 1
+			visible		1
+			decoration
+		}
+
+		itemDef
+		{
+			name		startbutton
+			rect		200 190 240 34
+			type		ITEM_TYPE_BUTTON
+			style		WINDOW_STYLE_FILLED
+			backcolor	0.15 0.1 0.3 0.7
+			border		1
+			bordercolor	0.7 0.6 0.2 1
+			text		"Start test level"
+			font		2
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	120
+			textaligny	6
+			forecolor	0.9 0.9 1 1
+			visible		1
+			action
+			{
+				play	"sound/wasmtest/ui_enter.wav"
+				exec	"map wasm_test"
+			}
+		}
+
+		itemDef
+		{
+			name		loadbutton
+			rect		200 236 240 34
+			type		ITEM_TYPE_BUTTON
+			style		WINDOW_STYLE_FILLED
+			backcolor	0.15 0.1 0.3 0.7
+			border		1
+			bordercolor	0.7 0.6 0.2 1
+			text		"Load quick save"
+			font		2
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	120
+			textaligny	6
+			forecolor	0.9 0.9 1 1
+			visible		1
+			action
+			{
+				play	"sound/wasmtest/ui_enter.wav"
+				exec	"load quik"
+			}
+		}
+
+		itemDef
+		{
+			name		quitbutton
+			rect		200 282 240 34
+			type		ITEM_TYPE_BUTTON
+			style		WINDOW_STYLE_FILLED
+			backcolor	0.15 0.1 0.3 0.7
+			border		1
+			bordercolor	0.7 0.6 0.2 1
+			text		"Quit"
+			font		2
+			textscale	1
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	120
+			textaligny	6
+			forecolor	0.9 0.9 1 1
+			visible		1
+			action
+			{
+				play	"sound/wasmtest/ui_exit.wav"
+				exec	"quit"
+			}
+		}
+
+		itemDef
+		{
+			name		footer
+			rect		0 440 640 20
+			type		ITEM_TYPE_TEXT
+			text		"All content in this pack is original and free. No retail game data."
+			font		1
+			textscale	0.7
+			textalign	ITEM_ALIGN_CENTER
+			textalignx	320
+			forecolor	0.6 0.6 0.7 1
+			visible		1
+			decoration
+		}
+	}
+}
