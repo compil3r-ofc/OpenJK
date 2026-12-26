@@ -67,6 +67,10 @@ If you have the Mac App Store Version of Jedi Academy, follow these steps to get
 - [Compilation guide](https://github.com/JACoders/OpenJK/wiki/Compilation-guide)
 - [Debugging guide](https://github.com/JACoders/OpenJK/wiki/Debugging)
 
+### WebAssembly build (experimental)
+
+This branch can build Jedi Academy single player for the browser with Emscripten. See [docs/wasm.md](docs/wasm.md).
+
 ### Contributing to OpenJK
 
 - [Fork](https://github.com/JACoders/OpenJK/fork) the project on GitHub

@@ -14,11 +14,15 @@ BUILD_TYPE=${BUILD_TYPE:-Release}
 DIST=$BUILD_DIR/dist
 
 if ! command -v emcmake >/dev/null 2>&1; then
-	EMSDK_DIR=${EMSDK:-/opt/emsdk}
-	if [ -f "$EMSDK_DIR/emsdk_env.sh" ]; then
-		# shellcheck disable=SC1091
-		source "$EMSDK_DIR/emsdk_env.sh" >/dev/null 2>&1
-	else
+	# not activated in this shell: look where setup.sh puts it
+	for EMSDK_DIR in "${EMSDK:-}" "$HOME/emsdk" /opt/emsdk; do
+		if [ -n "$EMSDK_DIR" ] && [ -f "$EMSDK_DIR/emsdk_env.sh" ]; then
+			# shellcheck disable=SC1091
+			source "$EMSDK_DIR/emsdk_env.sh" >/dev/null 2>&1
+			break
+		fi
+	done
+	if ! command -v emcmake >/dev/null 2>&1; then
 		echo "error: emcmake not found. Run scripts/wasm/setup.sh or activate the Emscripten SDK." >&2
 		exit 1
 	fi
