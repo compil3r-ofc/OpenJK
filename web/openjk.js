@@ -387,6 +387,15 @@ function onPointerLockChange() {
 	}, 60);
 }
 
+// In fullscreen some browsers let a page have the keys they otherwise keep
+// for themselves (Esc, Ctrl+W). Esc then reaches the game directly and the
+// mouse stays captured; holding Esc leaves fullscreen.
+function lockKeyboard() {
+	if (navigator.keyboard && navigator.keyboard.lock) {
+		navigator.keyboard.lock().catch((err) => log(`[shell] keyboard lock refused: ${err}`));
+	}
+}
+
 // ----------------------------------------------------------------- engine
 
 function loadScript(src) {
@@ -545,7 +554,7 @@ $('fullscreen').addEventListener('click', () => {
 	if (document.fullscreenElement) {
 		document.exitFullscreen();
 	} else {
-		$('stage').requestFullscreen().catch((err) => log(`[shell] fullscreen refused: ${err}`));
+		$('stage').requestFullscreen().then(lockKeyboard, (err) => log(`[shell] fullscreen refused: ${err}`));
 	}
 	$('canvas').focus();
 });
@@ -562,6 +571,9 @@ window.addEventListener('resize', () => {
 	followWindowSize();
 });
 document.addEventListener('fullscreenchange', () => {
+	if (!document.fullscreenElement && navigator.keyboard && navigator.keyboard.unlock) {
+		navigator.keyboard.unlock();
+	}
 	fitCanvas();
 	followWindowSize();
 });
@@ -571,6 +583,16 @@ window.addEventListener('keydown', (event) => {
 		shell.lastEscape = performance.now();
 	}
 }, true);
+
+// Ctrl is the game's attack key and W walks forward, and Ctrl+W closes a
+// browser tab. A page cannot stop that, but it can have the browser ask
+// first while a game is running.
+window.addEventListener('beforeunload', (event) => {
+	if (shell.state === 'running') {
+		event.preventDefault();
+		event.returnValue = '';
+	}
+});
 
 // Last chance to write saves before the tab goes away.
 document.addEventListener('visibilitychange', () => {

@@ -66,11 +66,11 @@ run "native level" native_level
 
 step "native reference run (combat)"
 # The same fight the browser test has: the wizard walks into the corridor and
-# turns his back, and the skeleton has to come for him. "undying" keeps the
+# waits there, and the skeleton has to come for him. "undying" keeps the
 # wizard alive, g_debugDamage logs every hit, g_ICARUSDebug the commands of
 # the skeleton's spawn script.
 native_combat() {
-	XDO=$'sleep 2\nkey u\nsleep 0.3\nkeydown w\nsleep 2.2\nkeyup w\nsleep 0.3\nkeydown Left\nsleep 1.29\nkeyup Left' \
+	XDO=$'sleep 2\nkey u\nsleep 0.3\nkeydown w\nsleep 2.2\nkeyup w' \
 		SHOTS="" NATIVE_BUILD="$NATIVE" "$ROOT/scripts/wasm/native-run.sh" "$NATIVE/test-results/combat" 22 \
 		+set developer 1 +set g_debugDamage 1 +set g_ICARUSDebug 4 +bind u undying +devmap wasm_test >/dev/null 2>&1
 	local log="$NATIVE/test-results/combat/native.log"

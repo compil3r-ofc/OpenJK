@@ -59,6 +59,13 @@ async function openPage(browser, query, initScript = null) {
 		await page.addInitScript(initScript);
 	}
 	const problems = [];
+	// The page has the browser ask before a running game is left. Say yes,
+	// and keep note of having been asked.
+	const dialogs = [];
+	page.on('dialog', (dialog) => {
+		dialogs.push(dialog.type());
+		dialog.accept().catch(() => {});
+	});
 	page.on('pageerror', (error) => problems.push(`pageerror: ${error.stack || error}`));
 	page.on('requestfailed', (request) => problems.push(`requestfailed: ${request.url()}`));
 	page.on('console', (message) => {
@@ -67,7 +74,7 @@ async function openPage(browser, query, initScript = null) {
 		}
 	});
 	await page.goto(`${baseUrl}?${query}`);
-	return { page, problems };
+	return { page, problems, dialogs };
 }
 
 const shellState = (page) => page.evaluate(() => window.openjk.shell.state);
@@ -382,9 +389,11 @@ async function loadTestLevel(page, extra = []) {
 // "slay": with "notarget" it does not react to the wizard, who walks up to
 // it and swings until it is dead.
 // "duel": the wizard stops in the corridor, 450 units and a doorway short of
-// the skeleton, and turns his back so that he does not parry. To land a hit
-// the skeleton has to notice him, follow the waypoints to him and attack.
-// Its spawn script (the game's ICARUS scripting) is checked on the way.
+// the skeleton, and waits, facing it. To land a hit the skeleton has to
+// notice him, follow the waypoints to him and attack. (He must face it: the
+// duelist AI often holds back from an enemy whose back is turned, and did so
+// for the whole wait in about one run in three.) Its spawn script (the game's
+// ICARUS scripting) is checked on the way.
 async function testCombat(browser) {
 	const query = `autostart=test&w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(LEVEL_ARGS)}`;
 	const { page, problems } = await openPage(browser, query);
@@ -424,7 +433,6 @@ async function testCombat(browser) {
 		mark = await logLength(page);
 		const stand = await walkNorthTo(page, 350);
 		check('duel: wizard stops in the corridor', stand.y >= 350 && stand.y < 420, JSON.stringify(stand));
-		await holdKey(page, 'ArrowLeft', 1290);   // half a turn
 		let wounds = [];
 		for (let waited = 0; waited < 60 && !wounds.length; waited++) {
 			await page.waitForTimeout(500);
@@ -469,7 +477,7 @@ function homeFiles(page, pattern) {
 // again, load the save: the wizard has to be where he was.
 async function testSaveGame(browser) {
 	const query = `autostart=test&w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(LEVEL_ARGS)}`;
-	const { page, problems } = await openPage(browser, query);
+	const { page, problems, dialogs } = await openPage(browser, query);
 	try {
 		await waitForLog(page, 'Common Initialization Complete');
 		await page.waitForTimeout(1500);
@@ -492,6 +500,7 @@ async function testSaveGame(browser) {
 		await page.waitForTimeout(2500);
 
 		await page.reload();
+		check('save: the browser asks before a running game is left', dialogs.includes('beforeunload'), dialogs.join(' '));
 		await waitForLog(page, 'Common Initialization Complete');
 		await page.waitForTimeout(1500);
 		const restored = await homeFiles(page, /wasmtest\.sav$/);
@@ -563,6 +572,19 @@ async function testInput(browser) {
 		await page.keyboard.press('Escape');
 		await page.waitForTimeout(1000);
 		check('mouse: Esc closes the menu again', (await paused()) === '0', `cl_paused ${await paused()}`);
+
+		// fullscreen and back: the game goes on, at the size of the window
+		await page.click('#fullscreen', { force: true });
+		await page.waitForTimeout(4000);
+		const wasFullscreen = await page.evaluate(() => document.fullscreenElement !== null);
+		check('fullscreen: the button takes the game fullscreen', wasFullscreen);
+		check('fullscreen: engine keeps running', (await shellState(page)) === 'running', await shellError(page));
+		await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen() : null));
+		await page.waitForTimeout(4000);
+		const windowed = await canvasSize();
+		check('fullscreen: back in the window the size is the window\'s again',
+			windowed.width === WIDTH && windowed.height === HEIGHT, JSON.stringify(windowed));
+		check('fullscreen: engine still running', (await shellState(page)) === 'running', await shellError(page));
 
 		// a new window size restarts the renderer at that size
 		const mark = await logLength(page);
