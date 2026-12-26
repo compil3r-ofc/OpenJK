@@ -140,20 +140,20 @@ static void UI_Cvar_Create( const char *var_name, const char *var_value, int fla
 	Cvar_Register( NULL, var_name, var_value, flags );
 }
 
-static int GetConfigString(int index, char *buf, int size)
+// The return type is the one uiimport_t declares. Where calls through a
+// function pointer are type checked (WebAssembly), a cast would not do.
+static void GetConfigString(int index, char *buf, int size)
 {
 	int		offset;
 
 	if (index < 0 || index >= MAX_CONFIGSTRINGS)
-		return qfalse;
+		return;
 
 	offset = cl.gameState.stringOffsets[index];
 	if (!offset)
-		return qfalse;
+		return;
 
 	Q_strncpyz( buf, cl.gameState.stringData+offset, size);
-
-	return qtrue;
 }
 
 /*
@@ -305,7 +305,7 @@ void CL_InitUI( void ) {
 
 	uii.GetGlconfig				= UI_GetGlconfig;
 
-	uii.GetConfigString			= (void (*)(int, char *, int))GetConfigString;
+	uii.GetConfigString			= GetConfigString;
 
 	uii.Milliseconds			= Sys_Milliseconds2;
 
