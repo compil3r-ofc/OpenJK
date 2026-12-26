@@ -3,7 +3,9 @@
 //
 //   node scripts/wasm/smoke-test.mjs [dist-dir] [output-dir] [test...]
 //
-// Tests: no-assets, menu, level, combat (default: all of them).
+// Tests: no-assets, menu, level, combat, save, input, launcher, bigpak
+// (default: all of them). "bigpak" writes a 1.3 GB file to the output
+// directory while it runs; OPENJK_BIGPAK_MB changes its size.
 //
 // Serves the built distribution, opens it in headless Chromium (Playwright,
 // WebGL on the SwiftShader software rasteriser) and checks that the engine
@@ -12,9 +14,12 @@
 // Exit status is 0 only if every check passes.
 
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import {
+	closeSync, copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
 import { serve } from './serve.mjs';
 
 const require = createRequire(import.meta.url);
@@ -29,6 +34,13 @@ const WIDTH = 800;
 const HEIGHT = 600;
 const ENGINE_ARGS = '+set in_nograb 1 +set developer 1 +set s_volume 0';
 const LEVEL_ARGS = '+set in_nograb 1 +set developer 1 +set s_volume 0.8';
+const BROWSER_ARGS = [
+	'--use-gl=angle',
+	'--use-angle=swiftshader',
+	'--enable-unsafe-swiftshader',
+	'--ignore-gpu-blocklist',
+	'--autoplay-policy=no-user-gesture-required',
+];
 const results = [];
 
 function check(name, ok, detail = '') {
@@ -38,8 +50,11 @@ function check(name, ok, detail = '') {
 
 // ------------------------------------------------------------ page helpers
 
+// `browser` is the shared browser, or a context of its own (see testBigPak).
 async function openPage(browser, query, initScript = null) {
-	const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } });
+	const page = typeof browser.newContext === 'function'
+		? await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT } })
+		: await browser.newPage();
 	if (initScript) {
 		await page.addInitScript(initScript);
 	}
@@ -429,20 +444,388 @@ async function testCombat(browser) {
 	await page.close();
 }
 
+// Files under the engine's home path that match `pattern`, with their sizes.
+function homeFiles(page, pattern) {
+	return page.evaluate((source) => {
+		const { FS } = window.openjk.shell.module;
+		const matches = new RegExp(source);
+		const found = [];
+		const walk = (dir) => {
+			for (const name of FS.readdir(dir)) {
+				if (name === '.' || name === '..') continue;
+				const path = `${dir}/${name}`;
+				const stat = FS.stat(path);
+				if (FS.isDir(stat.mode)) walk(path);
+				else if (matches.test(path)) found.push({ path, size: stat.size });
+			}
+		};
+		walk('/home/openjk');
+		return found;
+	}, pattern.source);
+}
+
+// Saved games and settings are written to the engine's in-memory home
+// directory; the page copies that to IndexedDB. Save a game, load the page
+// again, load the save: the wizard has to be where he was.
+async function testSaveGame(browser) {
+	const query = `autostart=test&w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(LEVEL_ARGS)}`;
+	const { page, problems } = await openPage(browser, query);
+	try {
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		await page.focus('#canvas');
+		await loadTestLevel(page, ['notarget']);
+		await holdKey(page, 'KeyW', 900);
+		await holdKey(page, 'ArrowLeft', 500);
+		await page.waitForTimeout(700);
+		const before = await viewpos(page);
+
+		await exec(page, 'save wasmtest');
+		await page.waitForFunction(() => {
+			const { FS } = window.openjk.shell.module;
+			return FS.analyzePath('/home/openjk/base/saves/wasmtest.sav').exists;
+		}, null, { timeout: 30000 }).catch(() => {});
+		const written = await homeFiles(page, /wasmtest\.sav$/);
+		check('save: the game writes the save file', written.length === 1 && written[0].size > 10000, JSON.stringify(written));
+		check('save: engine keeps running', (await shellState(page)) === 'running', await shellError(page));
+		// the page writes changed files back shortly after the engine reports them
+		await page.waitForTimeout(2500);
+
+		await page.reload();
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		const restored = await homeFiles(page, /wasmtest\.sav$/);
+		check('save: the file is still there after reloading the page',
+			restored.length === 1 && written.length === 1 && restored[0].size === written[0].size, JSON.stringify(restored));
+
+		const mark = await logLength(page);
+		await exec(page, 'load wasmtest');
+		await waitForLog(page, 'SV_ClientEnterWorld', { from: mark, timeout: 120000 });
+		await page.waitForTimeout(3000);
+		const after = await viewpos(page);
+		const same = Math.abs(after.x - before.x) <= 2 && Math.abs(after.y - before.y) <= 2 &&
+			Math.abs(after.z - before.z) <= 2 && Math.abs(after.yaw - before.yaw) <= 2;
+		check('save: loading it puts the wizard back where he was', same && before.y > -200,
+			`${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+		const capture = await captureCanvas(page, 'savegame.png');
+		check('save: engine keeps running after the load', (await shellState(page)) === 'running', await shellError(page));
+		check('save: still drawing', capture.deviation > 10, `deviation ${capture.deviation.toFixed(1)}`);
+	} catch (error) {
+		check('save: test completed', false, String(error));
+	}
+	await saveLog(page, 'savegame.log');
+	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
+	check('save: no page errors', unexpected.length === 0, unexpected.join(' | '));
+	await page.close();
+}
+
+// Mouse capture and window size, with the page left to its defaults: no
+// forced resolution and the engine free to grab the mouse.
+async function testInput(browser) {
+	const query = `autostart=test&args=${encodeURIComponent('+set developer 1 +set s_volume 0')}`;
+	const { page, problems } = await openPage(browser, query);
+	const canvasSize = () => page.evaluate(() => {
+		const canvas = document.getElementById('canvas');
+		return { width: canvas.width, height: canvas.height };
+	});
+	const pointerLocked = () => page.evaluate(() => document.pointerLockElement === document.getElementById('canvas'));
+	const paused = () => page.evaluate(() => window.openjk.cvar('cl_paused'));
+	try {
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		const initial = await canvasSize();
+		check('input: the engine renders at the size of the window', initial.width === WIDTH && initial.height === HEIGHT, JSON.stringify(initial));
+		await loadTestLevel(page, ['notarget']);
+
+		// the first click hands the mouse to the game
+		await page.mouse.move(WIDTH / 2, HEIGHT / 2);
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.waitForTimeout(800);
+		check('mouse: a click captures the pointer', await pointerLocked());
+		const before = await viewpos(page);
+		for (let step = 1; step <= 10; step++) {
+			await page.mouse.move(WIDTH / 2 + step * 12, HEIGHT / 2);
+			await page.waitForTimeout(40);
+		}
+		await page.waitForTimeout(500);
+		const turned = await viewpos(page);
+		check('mouse: moving it turns the view', Math.abs(turned.yaw - before.yaw) >= 3, `yaw ${before.yaw} -> ${turned.yaw}`);
+
+		// What Esc does in a browser: the pointer is released and the page
+		// does not get the key. The game still has to open its menu.
+		check('mouse: game is running before the release', (await paused()) === '0');
+		await page.evaluate(() => document.exitPointerLock());
+		await page.waitForTimeout(1000);
+		check('mouse: releasing the pointer opens the game menu', (await paused()) === '1' && !(await pointerLocked()),
+			`cl_paused ${await paused()}`);
+		await captureCanvas(page, 'input-menu.png');
+		await page.keyboard.press('Escape');
+		await page.waitForTimeout(1000);
+		check('mouse: Esc closes the menu again', (await paused()) === '0', `cl_paused ${await paused()}`);
+
+		// a new window size restarts the renderer at that size
+		const mark = await logLength(page);
+		await page.setViewportSize({ width: 1024, height: 640 });
+		await waitForLog(page, 'rdsp-vanilla_wasm32.so: initial state restored', { from: mark, timeout: 60000 });
+		await page.waitForTimeout(3000);
+		const resized = await canvasSize();
+		check('resize: the renderer restarts at the new window size', resized.width === 1024 && resized.height === 640, JSON.stringify(resized));
+		const capture = await captureCanvas(page, 'input-resized.png');
+		check('resize: still drawing', capture.deviation > 10, `deviation ${capture.deviation.toFixed(1)}`);
+		check('resize: engine keeps running', (await shellState(page)) === 'running', await shellError(page));
+		check('resize: no GL error', !/glGetError\(\) = /.test(await engineLog(page)));
+	} catch (error) {
+		check('input: test completed', false, String(error));
+	}
+	await saveLog(page, 'input.log');
+	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
+	check('input: no page errors', unexpected.length === 0, unexpected.join(' | '));
+	await page.close();
+}
+
+// The launcher's own controls: pick files, pick a folder, drop files, and
+// the copy that is kept in the browser's private storage.
+async function testLauncher(browser) {
+	const pack = join(distDir, 'testpack/assets_wasmtest.pk3');
+	// what a user's game folder looks like: GameData/base/*.pk3 and more
+	const folder = join(outDir, 'launcher/GameData');
+	rmSync(join(outDir, 'launcher'), { recursive: true, force: true });
+	mkdirSync(join(folder, 'base'), { recursive: true });
+	mkdirSync(join(folder, 'othermod'), { recursive: true });
+	copyFileSync(pack, join(folder, 'base/assets_wasmtest.pk3'));
+	writeFileSync(join(folder, 'base/readme.txt'), 'not a pk3');
+	writeFileSync(join(folder, 'othermod/other.pk3'), 'not the base game');
+	writeFileSync(join(folder, 'loose.pk3'), 'not in base');
+
+	const query = `w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(ENGINE_ARGS)}`;
+	const { page, problems } = await openPage(browser, query);
+	const text = (id) => page.evaluate((element) => document.getElementById(element).textContent.trim(), id);
+	const hidden = (id) => page.evaluate((element) => document.getElementById(element).hidden, id);
+	const ready = () => page.evaluate(() => window.openjk.shell.ready);
+	const loadedPaks = async () => {
+		const mark = await logLength(page);
+		await exec(page, 'path');
+		await page.waitForTimeout(700);
+		return (await engineLog(page)).split('\n').slice(mark).filter((line) => /\.pk3/.test(line)).join(' ');
+	};
+	try {
+		await ready();
+		check('launcher: nothing is stored at first', await hidden('stored'));
+		check('launcher: offers to keep a copy', !(await hidden('keep-option')));
+
+		// a folder: only the pk3 files of its "base" directory are taken
+		await page.setInputFiles('#pick-folder', folder);
+		check('launcher: a folder gives the pk3 files of its base directory',
+			/^1 file\(s\).*assets_wasmtest\.pk3$/.test(await text('picked')), await text('picked'));
+
+		// dropped files
+		await page.evaluate(() => {
+			const transfer = new DataTransfer();
+			transfer.items.add(new File(['x'], 'dropped.pk3'));
+			transfer.items.add(new File(['x'], 'notes.txt'));
+			document.getElementById('own-files').dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+		});
+		await page.waitForTimeout(300);
+		check('launcher: dropped files are taken', /^1 file\(s\).*dropped\.pk3$/.test(await text('picked')), await text('picked'));
+
+		// the file picker, then start with a copy kept
+		await page.setInputFiles('#pick-files', pack);
+		check('launcher: picked files are listed', /assets_wasmtest\.pk3$/.test(await text('picked')) && !(await hidden('play-files')),
+			await text('picked'));
+		await page.click('#play-files');
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		check('launcher: the engine starts from picked files', (await shellState(page)) === 'running', await shellError(page));
+		check('launcher: the engine reads the picked pk3', /assets_wasmtest\.pk3/.test(await loadedPaks()));
+		const first = await captureCanvas(page, 'launcher-picked.png');
+		check('launcher: the menu is drawn', first.deviation > 10, `deviation ${first.deviation.toFixed(1)}`);
+
+		// the next visit: no picking
+		await page.reload();
+		await ready();
+		check('launcher: the stored copy is offered on the next visit',
+			!(await hidden('stored')) && /assets_wasmtest\.pk3/.test(await text('stored-list')), await text('stored-list'));
+		await page.click('#play-stored');
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		check('launcher: the engine starts from the stored copy', (await shellState(page)) === 'running', await shellError(page));
+		check('launcher: the engine reads the stored pk3', /assets_wasmtest\.pk3/.test(await loadedPaks()));
+		const second = await captureCanvas(page, 'launcher-stored.png');
+		check('launcher: the menu is drawn again', second.deviation > 10, `deviation ${second.deviation.toFixed(1)}`);
+		await saveLog(page, 'launcher.log');
+
+		// and removing it
+		await page.reload();
+		await ready();
+		await page.click('#forget-stored');
+		await page.waitForFunction(() => document.getElementById('stored').hidden, null, { timeout: 10000 }).catch(() => {});
+		check('launcher: the stored copy can be removed', await hidden('stored'));
+		await page.reload();
+		await ready();
+		check('launcher: it stays removed', await hidden('stored'));
+	} catch (error) {
+		check('launcher: test completed', false, String(error));
+	}
+	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
+	check('launcher: no page errors', unexpected.length === 0, unexpected.join(' | '));
+	await page.close();
+	rmSync(join(outDir, 'launcher'), { recursive: true, force: true });
+}
+
+// A pk3 (a zip archive with nothing compressed) of about `megabytes` MB,
+// plus one small config file that the engine can be asked to run.
+function writeDummyPak(file, megabytes) {
+	const block = Buffer.alloc(1024 * 1024);
+	for (let i = 0; i < block.length; i += 4) {
+		block.writeUInt32LE((Math.imul(i + 12345, 2654435761) ^ (i >>> 3)) >>> 0, i);
+	}
+	const entries = [{ name: 'bigpak_marker.cfg', data: Buffer.from('echo BIGPAK_MARKER_OK\n') }];
+	for (let i = 0; i < megabytes; i++) {
+		entries.push({ name: `dummy/block${String(i).padStart(5, '0')}.bin`, data: block });
+	}
+	const fd = openSync(file, 'w');
+	const directory = [];
+	let offset = 0;
+	const checksums = new Map();
+	for (const { name, data } of entries) {
+		if (!checksums.has(data)) checksums.set(data, crc32(data));
+		const header = Buffer.alloc(30);
+		header.writeUInt32LE(0x04034b50, 0);
+		header.writeUInt16LE(20, 4);                    // version needed
+		header.writeUInt16LE(0x21, 12);                 // date: 1980-01-01
+		header.writeUInt32LE(checksums.get(data), 14);
+		header.writeUInt32LE(data.length, 18);
+		header.writeUInt32LE(data.length, 22);
+		header.writeUInt16LE(name.length, 26);
+		const central = Buffer.alloc(46);
+		central.writeUInt32LE(0x02014b50, 0);
+		central.writeUInt16LE(20, 4);
+		header.copy(central, 6, 4, 30);                 // same fields as the local header
+		central.writeUInt32LE(offset, 42);
+		directory.push(central, Buffer.from(name));
+		for (const part of [header, Buffer.from(name), data]) {
+			writeSync(fd, part);
+			offset += part.length;
+		}
+	}
+	const directoryBytes = Buffer.concat(directory);
+	const end = Buffer.alloc(22);
+	end.writeUInt32LE(0x06054b50, 0);
+	end.writeUInt16LE(entries.length, 8);
+	end.writeUInt16LE(entries.length, 10);
+	end.writeUInt32LE(directoryBytes.length, 12);
+	end.writeUInt32LE(offset, 16);
+	writeSync(fd, directoryBytes);
+	writeSync(fd, end);
+	closeSync(fd);
+	return offset + directoryBytes.length + end.length;
+}
+
+// Resident memory of the browser's page process, in MB (Linux only).
+function pageProcessMemory() {
+	let largest = 0;
+	try {
+		for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
+			try {
+				if (!readFileSync(`/proc/${pid}/cmdline`, 'latin1').includes('--type=renderer')) continue;
+				const rss = /VmRSS:\s+(\d+) kB/.exec(readFileSync(`/proc/${pid}/status`, 'latin1'));
+				if (rss) largest = Math.max(largest, Number(rss[1]) / 1024);
+			} catch {
+				// the process went away
+			}
+		}
+	} catch {
+		// no /proc
+	}
+	return largest;
+}
+
+// The retail game's pk3 files come to about 1.3 GB, and all of it has to sit
+// in the page's memory. Check that a pack of that size can be picked, stored
+// and started from, and how much memory that takes.
+//
+// The other tests share a browser whose pages keep their storage in memory,
+// as a private window does, and that has no room for this. So this one runs
+// a browser with a profile on disk, as an ordinary window has.
+async function testBigPak() {
+	const megabytes = Number(process.env.OPENJK_BIGPAK_MB) || 1300;
+	const dir = join(outDir, 'bigpak');
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(dir, { recursive: true });
+	const dummy = join(dir, 'assets_dummy.pk3');
+	const bytes = writeDummyPak(dummy, megabytes);
+	const pack = join(distDir, 'testpack/assets_wasmtest.pk3');
+
+	const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
+		args: BROWSER_ARGS,
+		viewport: { width: WIDTH, height: HEIGHT },
+	});
+	const query = `w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(ENGINE_ARGS)}`;
+	const { page, problems } = await openPage(context, query);
+	let peak = 0;
+	const sampler = setInterval(() => { peak = Math.max(peak, pageProcessMemory()); }, 250);
+	const heapSize = () => page.evaluate(() => window.openjk.heapSize() / (1024 * 1024));
+	const startAndCheck = async (button, label) => {
+		const started = Date.now();
+		await page.click(button);
+		await waitForLog(page, 'Common Initialization Complete', { timeout: 600000 });
+		const seconds = (Date.now() - started) / 1000;
+		await page.waitForTimeout(1500);
+		check(`bigpak: the engine starts from ${label}`, (await shellState(page)) === 'running',
+			`${seconds.toFixed(1)} s ${await shellError(page) || ''}`);
+		const mark = await logLength(page);
+		await exec(page, 'exec bigpak_marker');
+		const found = await waitForLog(page, 'BIGPAK_MARKER_OK', { from: mark, timeout: 20000 }).catch(() => null);
+		check(`bigpak: the engine reads a file from the big pk3 (${label})`, found !== null);
+		const heap = await heapSize();
+		// the pk3 files are kept outside the engine's own memory (4 GB at
+		// most), which starts at 256 MB and should not have had to grow
+		check(`bigpak: the engine's own memory has not grown (${label})`, heap <= 256, `${heap.toFixed(0)} MB`);
+		const capture = await captureCanvas(page, `bigpak-${label.replace(/\W+/g, '-')}.png`);
+		check(`bigpak: the menu is drawn (${label})`, capture.deviation > 10, `deviation ${capture.deviation.toFixed(1)}`);
+	};
+	try {
+		await page.evaluate(() => window.openjk.shell.ready);
+		await page.setInputFiles('#pick-files', [pack, dummy]);
+		await startAndCheck('#play-files', 'picked files');
+		const afterPicked = pageProcessMemory();
+		// one copy of the files in memory, and room for the engine: not two copies
+		check('bigpak: memory use stays near the size of the files', peak < megabytes * 1.6 + 700,
+			`files ${megabytes} MB, page process ${afterPicked.toFixed(0)} MB, peak ${peak.toFixed(0)} MB`);
+
+		await page.reload();
+		await page.evaluate(() => window.openjk.shell.ready);
+		const stored = await page.evaluate(() => document.getElementById('stored-list').textContent);
+		check('bigpak: the big pk3 was stored in the browser', stored.includes('assets_dummy.pk3'), stored);
+		peak = 0;
+		await startAndCheck('#play-stored', 'the stored copy');
+		check('bigpak: memory use stays near the size of the files again', peak < megabytes * 1.6 + 700,
+			`page process ${pageProcessMemory().toFixed(0)} MB, peak ${peak.toFixed(0)} MB`);
+		await saveLog(page, 'bigpak.log');
+
+		await page.reload();
+		await page.evaluate(() => window.openjk.shell.ready);
+		await page.click('#forget-stored');
+		await page.waitForFunction(() => document.getElementById('stored').hidden, null, { timeout: 30000 }).catch(() => {});
+	} catch (error) {
+		check('bigpak: test completed', false, String(error));
+	}
+	clearInterval(sampler);
+	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
+	check('bigpak: no page errors', unexpected.length === 0, unexpected.join(' | '));
+	check('bigpak: wrote a file of the intended size', bytes > megabytes * 1024 * 1024, `${bytes} bytes`);
+	await context.close();
+	rmSync(dir, { recursive: true, force: true });
+}
+
 // ------------------------------------------------------------------- main
 
 const { server, url: baseUrl } = await serve(distDir);
-const browser = await chromium.launch({
-	args: [
-		'--use-gl=angle',
-		'--use-angle=swiftshader',
-		'--enable-unsafe-swiftshader',
-		'--ignore-gpu-blocklist',
-		'--autoplay-policy=no-user-gesture-required',
-	],
-});
+const browser = await chromium.launch({ args: BROWSER_ARGS });
 
-const tests = { 'no-assets': testNoAssets, menu: testMenu, level: testLevel, combat: testCombat };
+const tests = { 'no-assets': testNoAssets, menu: testMenu, level: testLevel, combat: testCombat, save: testSaveGame, input: testInput,
+	launcher: testLauncher, bigpak: testBigPak };
 const selected = process.argv.slice(4);
 try {
 	for (const [name, test] of Object.entries(tests)) {

@@ -18,20 +18,37 @@
 			<p>A small original level that ships with this build: a wizard, a flame sword and a skeleton. No game files needed.</p>
 			<button id="play-test" type="button">Play the test level</button>
 		</article>
-		<article>
+		<article id="own-files">
 			<h2>Your copy of Jedi Academy</h2>
-			<p>Pick the <code>.pk3</code> files from your own <code>GameData/base</code> folder. They are read on this computer and are not uploaded anywhere.</p>
-			<label class="file-button">
-				Choose pk3 files
-				<input id="pick-files" type="file" accept=".pk3" multiple hidden>
-			</label>
+			<p>Use the <code>.pk3</code> files from your own <code>GameData/base</code> folder: choose them, choose the folder, or drop either here. They are read on this computer and are not uploaded anywhere.</p>
+			<div id="stored" hidden>
+				<p id="stored-list" class="note"></p>
+				<div class="row">
+					<button id="play-stored" type="button">Start with the stored files</button>
+					<button id="forget-stored" type="button">Remove the stored copy</button>
+				</div>
+			</div>
+			<div class="row">
+				<label class="file-button">
+					Choose pk3 files
+					<input id="pick-files" type="file" accept=".pk3" multiple hidden>
+				</label>
+				<label class="file-button">
+					Choose the folder
+					<input id="pick-folder" type="file" webkitdirectory hidden>
+				</label>
+			</div>
 			<p id="picked" class="note" hidden></p>
-			<button id="play-files" type="button" hidden>Start the game</button>
+			<label id="keep-option" class="note check" hidden>
+				<input id="keep-files" type="checkbox" checked>
+				Keep a copy in this browser, so that I only have to choose them once
+			</label>
+			<button id="play-files" type="button" hidden>Start with these files</button>
 		</article>
 	</section>
 
 	<p id="status" class="status" role="status"></p>
-	<p class="note">Keyboard and mouse only. Click the game to capture the mouse; press Esc to release it.</p>
+	<p class="note">Keyboard and mouse only. Click the game to capture the mouse; Esc releases it and opens the game's menu. Saved games and settings are kept in this browser.</p>
 </main>
 
 <div id="stage" hidden>

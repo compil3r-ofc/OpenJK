@@ -29,9 +29,12 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 //   Module.openjkPersist()                 files under fs_homepath changed
 
 #include <emscripten.h>
+#include <emscripten/heap.h>
 #include <malloc.h>
+#include <SDL.h>
 
 #include "qcommon/qcommon.h"
+#include "client/keycodes.h"
 #include "sys_local.h"
 #include "sys_loadlib.h"
 #include "con_local.h"
@@ -294,6 +297,27 @@ EMSCRIPTEN_KEEPALIVE unsigned int OpenJK_HeapInUse( void )
 {
 	struct mallinfo info = mallinfo();
 	return (unsigned int)info.uordblks;
+}
+
+// Size of the WebAssembly memory. It only ever grows.
+EMSCRIPTEN_KEEPALIVE unsigned int OpenJK_HeapSize( void )
+{
+	return (unsigned int)emscripten_get_heap_size();
+}
+
+// Whether the engine wants the mouse captured at the moment (it does not
+// while the console is open, for one).
+EMSCRIPTEN_KEEPALIVE int OpenJK_MouseCaptured( void )
+{
+	return SDL_GetRelativeMouseMode() == SDL_TRUE;
+}
+
+// Press and release Esc. A browser keeps that key to itself when it uses it
+// to release a captured mouse, so the page passes it on with this.
+EMSCRIPTEN_KEEPALIVE void OpenJK_Escape( void )
+{
+	Sys_QueEvent( 0, SE_KEY, A_ESCAPE, qtrue, 0, NULL );
+	Sys_QueEvent( 0, SE_KEY, A_ESCAPE, qfalse, 0, NULL );
 }
 
 // Current value of a cvar ("" if it does not exist). The pointer is only

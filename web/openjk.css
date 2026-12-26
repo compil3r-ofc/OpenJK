@@ -82,12 +82,20 @@ button, .file-button {
 button:hover, .file-button:hover { border-color: var(--muted); }
 button:disabled { opacity: 0.5; cursor: default; }
 
-#play-test, #play-files {
+#play-test, #play-files, #play-stored {
 	background: var(--accent);
 	border-color: var(--accent);
 	color: var(--accent-text);
-	margin-top: auto;
 }
+
+#play-test, #play-files { margin-top: auto; }
+
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#stored { display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
+#stored[hidden] { display: none; }
+.check { display: flex; gap: 0.5rem; align-items: baseline; cursor: pointer; }
+.check[hidden] { display: none; }
+article.drop-target { border-color: var(--accent); }
 
 button:focus-visible, .file-button:focus-within {
 	outline: 2px solid var(--accent);

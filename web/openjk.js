@@ -5,11 +5,15 @@
 // filesystem, connects persistent storage for saves and settings, and starts
 // the engine on the page's canvas.
 //
+// The user's own files can be kept in the browser's private storage for this
+// site (OPFS), so that they are chosen once. Nothing is ever sent anywhere.
+//
 // URL parameters, mainly for automated tests:
 //   autostart=test   start the test level pack without a click
 //   autostart=empty  start with no game data at all
 //   args=...         extra engine command line, space separated
-//   w=..&h=..        force the render resolution
+//   w=..&h=..        force the render resolution (it then no longer follows
+//                    the size of the window)
 
 const ENGINE_SCRIPT = 'openjk_sp.wasm32.js';
 // The game and the renderer: wasm side modules the engine links at start-up.
@@ -17,8 +21,10 @@ const SIDE_MODULES = ['jagamewasm32.so', 'rdsp-vanilla_wasm32.so'];
 const TEST_PACK = 'testpack/assets_wasmtest.pk3';
 const BASE_DIR = '/game/base';
 const HOME_DIR = '/home/openjk';
+const STORE_DIR = 'openjk-base';   // in the browser's private storage
 const MAX_LOG_LINES = 4000;
 const PERSIST_DELAY_MS = 750;
+const RESIZE_DELAY_MS = 600;
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -32,6 +38,9 @@ const shell = {
 	pickedFiles: [],
 	persistTimer: 0,
 	persisting: null,
+	resizeTimer: 0,
+	hadPointerLock: false,
+	lastEscape: 0,           // when the page last saw the Esc key itself
 };
 
 // Handle for the browser console and for automated tests.
@@ -40,6 +49,7 @@ window.openjk = {
 	exec: (text) => shell.module.ccall('OpenJK_Exec', null, ['string'], [text]),
 	cvar: (name) => shell.module.ccall('OpenJK_Cvar', 'string', ['string'], [name]),
 	heapInUse: () => shell.module.ccall('OpenJK_HeapInUse', 'number', [], []) >>> 0,
+	heapSize: () => shell.module.ccall('OpenJK_HeapSize', 'number', [], []) >>> 0,
 	persist: () => persistNow(),
 };
 
@@ -110,11 +120,168 @@ async function fetchBytes(url, label) {
 	return data.subarray(0, received);
 }
 
-async function readPickedFiles(files) {
+const megabytes = (bytes) => `${Math.round(bytes / (1024 * 1024))} MB`;
+
+// Read a file into memory. The engine needs every pk3 there in full, because
+// it reads them synchronously, which a page cannot do with files on disk.
+async function readBlob(blob, label) {
+	const data = new Uint8Array(blob.size);
+	const reader = blob.stream().getReader();
+	let received = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		data.set(value, received);
+		received += value.length;
+		setStatus(`Reading ${label}: ${Math.round((received / Math.max(blob.size, 1)) * 100)}%`);
+	}
+	return data;
+}
+
+// From a selection of files or a whole folder, the pk3 files of the game's
+// "base" directory: those in a folder of that name if there is one, else
+// those at the top of what was chosen.
+function gamePaks(files) {
+	const paks = files
+		.map((file) => ({ file, parts: (file.webkitRelativePath || file.relativePath || file.name).split('/').filter(Boolean) }))
+		.filter(({ file }) => /\.pk3$/i.test(file.name));
+	const inBase = paks.filter(({ parts }) => parts.length >= 2 && parts[parts.length - 2].toLowerCase() === 'base');
+	const chosen = inBase.length ? inBase : paks.filter(({ parts }) => parts.length <= 2);
+	const byName = new Map(chosen.map(({ file }) => [file.name.toLowerCase(), file]));
+	return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Files and folders dropped on the page.
+async function droppedFiles(dataTransfer) {
+	const entries = [...dataTransfer.items]
+		.map((item) => (item.webkitGetAsEntry ? item.webkitGetAsEntry() : null))
+		.filter(Boolean);
+	if (!entries.length) {
+		return [...dataTransfer.files];
+	}
+	const files = [];
+	const visit = async (entry, depth) => {
+		if (entry.isFile) {
+			const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+			file.relativePath = entry.fullPath;
+			files.push(file);
+		} else if (entry.isDirectory && depth < 3) {
+			const reader = entry.createReader();
+			for (;;) {
+				const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+				if (!batch.length) break;
+				for (const child of batch) {
+					await visit(child, depth + 1);
+				}
+			}
+		}
+	};
+	for (const entry of entries) {
+		await visit(entry, 0);
+	}
+	return files;
+}
+
+// ------------------------------------------- stored copy of the user's files
+
+async function storeDirectory(create) {
+	if (!navigator.storage || !navigator.storage.getDirectory) {
+		return null;
+	}
+	try {
+		const root = await navigator.storage.getDirectory();
+		return await root.getDirectoryHandle(STORE_DIR, { create });
+	} catch (err) {
+		return null;
+	}
+}
+
+async function storedFiles() {
+	const dir = await storeDirectory(false);
+	const files = [];
+	if (dir) {
+		for await (const handle of dir.values()) {
+			if (handle.kind === 'file') {
+				files.push(await handle.getFile());
+			}
+		}
+	}
+	return files.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Whether this browser can write to its private storage from a page.
+async function canStore() {
+	const dir = await storeDirectory(true);
+	return Boolean(dir && 'createWritable' in FileSystemFileHandle.prototype);
+}
+
+async function forgetStoredFiles() {
+	const root = await navigator.storage.getDirectory();
+	await root.removeEntry(STORE_DIR, { recursive: true }).catch(() => {});
+}
+
+// Replace the stored copy with these files: all of them, or none (a private
+// window, for one, has little room).
+async function storeFiles(files) {
+	await forgetStoredFiles();
+	const dir = await storeDirectory(true);
+	if (navigator.storage.persist) {
+		// ask the browser not to evict the copy when it is short of space
+		await navigator.storage.persist().catch(() => false);
+	}
+	for (const file of files) {
+		setStatus(`Storing ${file.name} (${megabytes(file.size)})`);
+		let writable = null;
+		try {
+			const handle = await dir.getFileHandle(file.name, { create: true });
+			writable = await handle.createWritable();
+			await writable.write(file);   // streamed by the browser, not held in memory
+			await writable.close();
+		} catch (err) {
+			if (writable) {
+				await writable.abort().catch(() => {});
+			}
+			await forgetStoredFiles();
+			throw new Error(`could not keep a copy of ${file.name} in this browser (${err.message || err}); ` +
+				'the game starts from the files as chosen');
+		}
+	}
+}
+
+async function showStoredFiles() {
+	const files = await storedFiles();
+	$('stored').hidden = files.length === 0;
+	if (files.length) {
+		const total = files.reduce((sum, file) => sum + file.size, 0);
+		$('stored-list').textContent =
+			`Stored in this browser: ${files.map((file) => file.name).join(', ')} (${megabytes(total)}).`;
+	}
+	$('keep-option').hidden = !(await canStore());
+}
+
+function showPickedFiles(files) {
+	shell.pickedFiles = gamePaks(files);
+	const picked = $('picked');
+	const total = shell.pickedFiles.reduce((sum, file) => sum + file.size, 0);
+	picked.hidden = false;
+	picked.textContent = shell.pickedFiles.length
+		? `${shell.pickedFiles.length} file(s), ${megabytes(total)}: ${shell.pickedFiles.map((file) => file.name).join(', ')}`
+		: 'No .pk3 files in that selection.';
+	$('play-files').hidden = shell.pickedFiles.length === 0;
+}
+
+async function loadGameFiles(files, keep) {
+	if (keep) {
+		try {
+			await storeFiles(files);
+		} catch (err) {
+			// the game can still be played from the files as picked
+			log(`[shell] ${err.message || err}`);
+		}
+	}
 	const out = [];
 	for (const file of files) {
-		setStatus(`Reading ${file.name}`);
-		out.push({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) });
+		out.push({ name: file.name, data: await readBlob(file, file.name) });
 	}
 	return out;
 }
@@ -179,6 +346,45 @@ function fitCanvas() {
 	const scale = Math.min(window.innerWidth / canvas.width, window.innerHeight / canvas.height);
 	canvas.style.width = `${Math.floor(canvas.width * scale)}px`;
 	canvas.style.height = `${Math.floor(canvas.height * scale)}px`;
+}
+
+// The engine draws at a fixed resolution, chosen when its renderer starts.
+// When the window has settled on a new size, restart the renderer at it.
+function followWindowSize() {
+	clearTimeout(shell.resizeTimer);
+	shell.resizeTimer = setTimeout(() => {
+		const canvas = $('canvas');
+		const size = renderSize();
+		if (shell.state !== 'running' || (size.width === canvas.width && size.height === canvas.height)) {
+			return;
+		}
+		log(`[shell] window resized, restarting the renderer at ${size.width}x${size.height}`);
+		window.openjk.exec(`set r_customwidth ${size.width}; set r_customheight ${size.height}; vid_restart`);
+		// the canvas has its new size once the restart has run
+		setTimeout(fitCanvas, 1000);
+	}, RESIZE_DELAY_MS);
+}
+
+// ------------------------------------------------------------------ mouse
+
+// The engine captures the mouse (pointer lock) as soon as the browser lets
+// it, which is at the first click or key press. The user gets it back with
+// Esc, and the browser keeps that key press to itself. The game needs it as
+// well, since Esc is what opens its menu, so pass it on.
+function onPointerLockChange() {
+	const locked = document.pointerLockElement === $('canvas');
+	const lost = shell.hadPointerLock && !locked;
+	shell.hadPointerLock = locked;
+	if (!lost || shell.state !== 'running' || !document.hasFocus()) {
+		return;
+	}
+	setTimeout(() => {
+		const sawEscape = performance.now() - shell.lastEscape < 500;
+		// if the engine gave the mouse up itself there is nothing to pass on
+		if (!sawEscape && shell.state === 'running' && shell.module.ccall('OpenJK_MouseCaptured', 'number', [], [])) {
+			shell.module.ccall('OpenJK_Escape', null, [], []);
+		}
+	}, 60);
 }
 
 // ----------------------------------------------------------------- engine
@@ -307,19 +513,32 @@ $('play-test').addEventListener('click', () => {
 	start(async () => [{ name: 'assets_wasmtest.pk3', data: await fetchBytes(TEST_PACK, 'the test level') }]);
 });
 
-$('pick-files').addEventListener('change', (event) => {
-	shell.pickedFiles = [...event.target.files].filter((file) => /\.pk3$/i.test(file.name));
-	const picked = $('picked');
-	const megabytes = shell.pickedFiles.reduce((sum, file) => sum + file.size, 0) / (1024 * 1024);
-	picked.hidden = false;
-	picked.textContent = shell.pickedFiles.length
-		? `${shell.pickedFiles.length} file(s), ${megabytes.toFixed(0)} MB: ${shell.pickedFiles.map((f) => f.name).join(', ')}`
-		: 'No .pk3 files in that selection.';
-	$('play-files').hidden = shell.pickedFiles.length === 0;
+$('pick-files').addEventListener('change', (event) => showPickedFiles([...event.target.files]));
+$('pick-folder').addEventListener('change', (event) => showPickedFiles([...event.target.files]));
+
+const dropTarget = $('own-files');
+dropTarget.addEventListener('dragover', (event) => {
+	event.preventDefault();
+	dropTarget.classList.add('drop-target');
+});
+dropTarget.addEventListener('dragleave', () => dropTarget.classList.remove('drop-target'));
+dropTarget.addEventListener('drop', (event) => {
+	event.preventDefault();
+	dropTarget.classList.remove('drop-target');
+	droppedFiles(event.dataTransfer).then(showPickedFiles, (err) => setStatus(`Could not read what was dropped: ${err}`, true));
 });
 
 $('play-files').addEventListener('click', () => {
-	start(() => readPickedFiles(shell.pickedFiles));
+	const keep = !$('keep-option').hidden && $('keep-files').checked;
+	start(() => loadGameFiles(shell.pickedFiles, keep));
+});
+
+$('play-stored').addEventListener('click', () => {
+	start(async () => loadGameFiles(await storedFiles(), false));
+});
+
+$('forget-stored').addEventListener('click', () => {
+	forgetStoredFiles().then(showStoredFiles);
 });
 
 $('fullscreen').addEventListener('click', () => {
@@ -338,8 +557,20 @@ $('show-log').addEventListener('click', () => {
 
 $('error-reload').addEventListener('click', () => location.reload());
 
-window.addEventListener('resize', fitCanvas);
-document.addEventListener('fullscreenchange', fitCanvas);
+window.addEventListener('resize', () => {
+	fitCanvas();
+	followWindowSize();
+});
+document.addEventListener('fullscreenchange', () => {
+	fitCanvas();
+	followWindowSize();
+});
+document.addEventListener('pointerlockchange', onPointerLockChange);
+window.addEventListener('keydown', (event) => {
+	if (event.code === 'Escape') {
+		shell.lastEscape = performance.now();
+	}
+}, true);
 
 // Last chance to write saves before the tab goes away.
 document.addEventListener('visibilitychange', () => {
@@ -366,6 +597,8 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 
 // ---------------------------------------------------------------- autostart
+
+shell.ready = showStoredFiles().catch((err) => log(`[shell] could not look for stored files: ${err}`));
 
 switch (params.get('autostart')) {
 	case 'test':

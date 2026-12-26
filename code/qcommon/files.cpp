@@ -272,6 +272,24 @@ typedef struct fileHandleData_s {
 
 static fileHandleData_t	fsh[MAX_FILE_HANDLES];
 
+#ifdef __EMSCRIPTEN__
+// In a browser the files below fs_homepath are kept in memory. The page
+// copies them to persistent storage when it is told that one of them has
+// changed (see sys_emscripten.cpp), so say so after every write, rename and
+// delete.
+void Sys_PersistFiles( void );
+
+static qboolean	fs_writeHandle[MAX_FILE_HANDLES];
+
+#define FS_HomeFilesChanged()		Sys_PersistFiles()
+#define FS_MarkWriteHandle( f )		do { if ( f ) fs_writeHandle[f] = qtrue; } while ( 0 )
+#define FS_WriteHandleClosed( f )	do { if ( fs_writeHandle[f] ) { fs_writeHandle[f] = qfalse; Sys_PersistFiles(); } } while ( 0 )
+#else
+#define FS_HomeFilesChanged()
+#define FS_MarkWriteHandle( f )
+#define FS_WriteHandleClosed( f )
+#endif
+
 // last valid game folder used
 char lastValidBase[MAX_OSPATH];
 char lastValidGame[MAX_OSPATH];
@@ -603,6 +621,7 @@ void FS_CopyFile( char *fromOSPath, char *toOSPath, qboolean qbSilent ) {
 	}
 	fclose( f );
 	free( buf );
+	FS_HomeFilesChanged();
 }
 
 /*
@@ -615,6 +634,7 @@ void FS_Remove( const char *osPath ) {
 	FS_CheckFilenameIsMutable( osPath, __func__ );
 
 	remove( osPath );
+	FS_HomeFilesChanged();
 }
 
 /*
@@ -628,6 +648,7 @@ void FS_HomeRemove( const char *homePath ) {
 
 	remove( FS_BuildOSPath( fs_homepath->string,
 			fs_gamedir, homePath ) );
+	FS_HomeFilesChanged();
 }
 
 // The following functions with "UserGen" in them were added for savegame handling,
@@ -661,7 +682,9 @@ qboolean FS_MoveUserGenFile( const char *filename_src, const char *filename_dst 
 	FS_CheckFilenameIsMutable( to_ospath, __func__ );
 
 	remove( to_ospath );
-	return (qboolean)!rename( from_ospath, to_ospath );
+	qboolean moved = (qboolean)!rename( from_ospath, to_ospath );
+	FS_HomeFilesChanged();
+	return moved;
 }
 
 /*
@@ -805,6 +828,7 @@ fileHandle_t FS_SV_FOpenFileWrite( const char *filename ) {
 	if (!fsh[f].handleFiles.file.o) {
 		f = 0;
 	}
+	FS_MarkWriteHandle( f );
 	return f;
 }
 
@@ -923,6 +947,7 @@ void FS_SV_Rename( const char *from, const char *to, qboolean safe ) {
 		FS_CopyFile ( from_ospath, to_ospath );
 		FS_Remove ( from_ospath );
 	}
+	FS_HomeFilesChanged();
 }
 
 /*
@@ -953,6 +978,7 @@ void FS_Rename( const char *from, const char *to ) {
 		FS_CopyFile ( from_ospath, to_ospath );
 		FS_Remove ( from_ospath );
 	}
+	FS_HomeFilesChanged();
 }
 
 /*
@@ -991,6 +1017,7 @@ void FS_FCloseFile( fileHandle_t f ) {
 		fclose (fsh[f].handleFiles.file.o);
 	}
 	Com_Memset( &fsh[f], 0, sizeof( fsh[f] ) );
+	FS_WriteHandleClosed( f );
 }
 
 /*
@@ -1033,6 +1060,7 @@ fileHandle_t FS_FOpenFileWrite( const char *filename, qboolean safe ) {
 	if (!fsh[f].handleFiles.file.o) {
 		f = 0;
 	}
+	FS_MarkWriteHandle( f );
 	return f;
 }
 
@@ -1073,6 +1101,7 @@ fileHandle_t FS_FOpenFileAppend( const char *filename ) {
 	if (!fsh[f].handleFiles.file.o) {
 		f = 0;
 	}
+	FS_MarkWriteHandle( f );
 	return f;
 }
 
