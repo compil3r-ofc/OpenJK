@@ -3,15 +3,21 @@
 //
 //   node scripts/wasm/smoke-test.mjs [dist-dir] [output-dir] [test...]
 //
-// Tests: no-assets, menu, level, combat, save, input, launcher, bigpak
-// (default: all of them). "bigpak" writes a 1.3 GB file to the output
-// directory while it runs; OPENJK_BIGPAK_MB changes its size.
+// Tests: no-assets, menu, level, combat, save, input, launcher, bigpak,
+// helpers, failures, quit (default: all of them). "bigpak" writes a 1.3 GB
+// file to the output directory while it runs; OPENJK_BIGPAK_MB changes its
+// size.
 //
 // Serves the built distribution, opens it in headless Chromium (Playwright,
 // WebGL on the SwiftShader software rasteriser) and checks that the engine
 // starts, draws, and reports errors the way the native build does.
 // Screenshots and engine logs are written to the output directory.
 // Exit status is 0 only if every check passes.
+//
+// With OPENJK_COVERAGE=<directory> the run also records what it executed:
+// of the page's script (the browser's own coverage data) and, if the engine
+// was built with WasmCoverage, of the engine. scripts/wasm/coverage.sh does
+// that and reports on it.
 
 import { createRequire } from 'node:module';
 import {
@@ -41,11 +47,140 @@ const BROWSER_ARGS = [
 	'--ignore-gpu-blocklist',
 	'--autoplay-policy=no-user-gesture-required',
 ];
+if (process.env.OPENJK_COVERAGE) {
+	// Without this a reloaded page reuses its compiled scripts, and for those
+	// the browser only says which functions ran, not which lines.
+	BROWSER_ARGS.push('--js-flags=--no-compilation-cache');
+}
 const results = [];
 
 function check(name, ok, detail = '') {
 	results.push({ name, ok });
 	console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+}
+
+// ---------------------------------------------------------------- coverage
+
+const coverageDir = process.env.OPENJK_COVERAGE ? resolve(process.env.OPENJK_COVERAGE) : null;
+const COVERED_SCRIPTS = ['openjk.js', 'openjk_sp.wasm32.js'];
+const scriptCounts = new Map();   // script name -> { source, counts per character }
+const profilers = new Map();      // page -> its DevTools session
+let engineProfiles = 0;
+if (coverageDir) {
+	mkdirSync(coverageDir, { recursive: true });
+}
+
+// The engine's execution counts, which it writes to a file in its in-memory
+// filesystem: when asked to, and when it exits. Fetched before a page goes.
+async function collectEngineProfile(page) {
+	const profiler = profilers.get(page);
+	if (!profiler) return;
+	const expression = `(() => {
+		const shell = window.openjk && window.openjk.shell;
+		const module = shell && shell.module;
+		if (!module || typeof module._OpenJK_WriteCoverage !== 'function') return null;
+		try {
+			if (shell.state === 'running') module._OpenJK_WriteCoverage();
+			const bytes = module.FS.readFile('/openjk.profraw');
+			let text = '';
+			for (let i = 0; i < bytes.length; i += 32768) {
+				text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+			}
+			return btoa(text);
+		} catch {
+			return null;
+		}
+	})()`;
+	const answer = await profiler.send('Runtime.evaluate', { expression, returnByValue: true }).catch(() => null);
+	const encoded = answer && answer.result && answer.result.value;
+	if (encoded) {
+		writeFileSync(join(coverageDir, `engine-${String(++engineProfiles).padStart(3, '0')}.profraw`), Buffer.from(encoded, 'base64'));
+	}
+}
+
+// What the browser recorded for the page's scripts since it was last asked:
+// for every function a list of nested ranges with execution counts. Flattened
+// to a count per character (inner ranges over outer ones) and added up.
+async function collectScriptCoverage(page) {
+	const profiler = profilers.get(page);
+	if (!profiler) return;
+	const { result } = await profiler.send('Profiler.takePreciseCoverage').catch(() => ({ result: [] }));
+	for (const entry of result) {
+		let name = null;
+		try {
+			name = COVERED_SCRIPTS.find((script) => new URL(entry.url).pathname.endsWith(`/${script}`));
+		} catch {
+			// not a URL: something the test evaluated
+		}
+		if (!name) continue;
+		let total = scriptCounts.get(name);
+		if (!total) {
+			const source = readFileSync(join(distDir, name), 'utf8');
+			total = { source, counts: new Float64Array(source.length) };
+			scriptCounts.set(name, total);
+		}
+		const ranges = entry.functions.flatMap((fn) => fn.ranges);
+		ranges.sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
+		const once = new Uint32Array(total.source.length);
+		for (const range of ranges) {
+			once.fill(range.count, range.startOffset, range.endOffset);
+		}
+		for (let i = 0; i < once.length; i++) {
+			total.counts[i] += once[i];
+		}
+	}
+}
+
+async function startCoverage(page) {
+	if (!coverageDir) return;
+	const profiler = await page.context().newCDPSession(page);
+	await profiler.send('Profiler.enable');
+	await profiler.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+	profilers.set(page, profiler);
+}
+
+// One record per script in lcov's format: for every line with code on it,
+// how often the code that starts the line ran.
+function writeScriptCoverage() {
+	if (!coverageDir) return;
+	for (const [name, { source, counts }] of scriptCounts) {
+		const records = [`SF:${name}`];
+		let offset = 0;
+		let inComment = false;
+		source.split('\n').forEach((line, index) => {
+			const text = line.trim();
+			const lineOffset = offset;
+			offset += line.length + 1;
+			if (inComment) {
+				inComment = !text.includes('*/');
+				return;
+			}
+			if (text.startsWith('/*') && !text.includes('*/')) {
+				inComment = true;
+				return;
+			}
+			// no code, or nothing but the end of something that began earlier
+			if (!text || text.startsWith('//') || text.startsWith('/*') || /^[\])}>;,]+$/.test(text)) return;
+			const first = lineOffset + line.length - line.trimStart().length;
+			records.push(`DA:${index + 1},${counts[first]}`);
+		});
+		records.push('end_of_record', '');
+		writeFileSync(join(coverageDir, `${name}.lcov`), records.join('\n'));
+	}
+}
+
+// A page's scripts, and their counts, are gone once it has navigated: the
+// tests leave a page through these two, which fetch the data first.
+async function reloadPage(page) {
+	await collectEngineProfile(page);
+	await collectScriptCoverage(page);
+	await page.reload();
+}
+
+async function closePage(page) {
+	await collectEngineProfile(page);
+	await collectScriptCoverage(page);
+	await page.close();
 }
 
 // ------------------------------------------------------------ page helpers
@@ -58,6 +193,7 @@ async function openPage(browser, query, initScript = null) {
 	if (initScript) {
 		await page.addInitScript(initScript);
 	}
+	await startCoverage(page);
 	const problems = [];
 	// The page has the browser ask before a running game is left. Say yes,
 	// and keep note of having been asked.
@@ -205,7 +341,7 @@ async function testNoAssets(browser) {
 	}
 	await saveLog(page, 'no-assets.log');
 	if (problems.length) console.log(`      page problems: ${problems.join(' | ')}`);
-	await page.close();
+	await closePage(page);
 }
 
 // With the test pack the engine must reach the main menu and draw it, survive
@@ -247,7 +383,7 @@ async function testMenu(browser) {
 	await saveLog(page, 'menu.log');
 	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
 	check('menu: no page errors', unexpected.length === 0, unexpected.join(' | '));
-	await page.close();
+	await closePage(page);
 }
 
 // The test level: started from the main menu the way a player would, then
@@ -301,7 +437,11 @@ async function testLevel(browser) {
 		check('level: swinging the sword makes sound', peak > 0.01, `peak sample ${peak.toFixed(3)}, audio context ${audioState}`);
 		await captureCanvas(page, 'level-swing.png');
 
-		// A video restart starts the renderer module afresh.
+		// A video restart starts the renderer module afresh. What the old
+		// state of a module still held on the heap is lost every time (see
+		// "MODULE LOADING" in sys_emscripten.cpp); it has to stay a little.
+		const heapInUse = () => page.evaluate(() => window.openjk.heapInUse() / (1024 * 1024));
+		const heapBefore = await heapInUse();
 		const beforeRestart = await viewpos(page);
 		let mark = await logLength(page);
 		await exec(page, 'vid_restart');
@@ -315,6 +455,9 @@ async function testLevel(browser) {
 			Math.abs(afterRestart.x - beforeRestart.x) <= 4 && Math.abs(afterRestart.y - beforeRestart.y) <= 4
 				&& Math.abs(afterRestart.yaw - beforeRestart.yaw) <= 2,
 			`${JSON.stringify(beforeRestart)} -> ${JSON.stringify(afterRestart)}`);
+		const heapRestarted = await heapInUse();
+		check('video restart: the heap grows by little', heapBefore > 1 && heapRestarted - heapBefore < 4,
+			`${heapBefore.toFixed(1)} MB -> ${heapRestarted.toFixed(1)} MB`);
 
 		// Loading a map starts the game module afresh.
 		mark = await logLength(page);
@@ -328,6 +471,9 @@ async function testLevel(browser) {
 		const reloaded = await captureCanvas(page, 'level-second-load.png');
 		check('second load: engine keeps running', (await shellState(page)) === 'running', await shellError(page));
 		check('second load: still drawing', reloaded.deviation > 10, `deviation ${reloaded.deviation.toFixed(1)}`);
+		const heapAgain = await heapInUse();
+		check('second load: the heap grows by little', heapAgain - heapRestarted < 4,
+			`${heapRestarted.toFixed(1)} MB -> ${heapAgain.toFixed(1)} MB`);
 
 		const log = await engineLog(page);
 		check('level: no GL error', !/glGetError\(\) = /.test(log));
@@ -337,7 +483,7 @@ async function testLevel(browser) {
 	await saveLog(page, 'level.log');
 	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
 	check('level: no page errors', unexpected.length === 0, unexpected.join(' | '));
-	await page.close();
+	await closePage(page);
 }
 
 // Damage the game reports (g_debugDamage 1) at or after log line `from`:
@@ -449,7 +595,7 @@ async function testCombat(browser) {
 	await saveLog(page, 'combat.log');
 	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
 	check('combat: no page errors', unexpected.length === 0, unexpected.join(' | '));
-	await page.close();
+	await closePage(page);
 }
 
 // Files under the engine's home path that match `pattern`, with their sizes.
@@ -499,7 +645,7 @@ async function testSaveGame(browser) {
 		// the page writes changed files back shortly after the engine reports them
 		await page.waitForTimeout(2500);
 
-		await page.reload();
+		await reloadPage(page);
 		check('save: the browser asks before a running game is left', dialogs.includes('beforeunload'), dialogs.join(' '));
 		await waitForLog(page, 'Common Initialization Complete');
 		await page.waitForTimeout(1500);
@@ -519,13 +665,28 @@ async function testSaveGame(browser) {
 		const capture = await captureCanvas(page, 'savegame.png');
 		check('save: engine keeps running after the load', (await shellState(page)) === 'running', await shellError(page));
 		check('save: still drawing', capture.deviation > 10, `deviation ${capture.deviation.toFixed(1)}`);
+
+		// Deleting a saved game has to last as well.
+		await exec(page, 'wipe wasmtest');
+		await page.waitForFunction(() => {
+			const { FS } = window.openjk.shell.module;
+			return !FS.analyzePath('/home/openjk/base/saves/wasmtest.sav').exists;
+		}, null, { timeout: 15000 }).catch(() => {});
+		const wiped = await homeFiles(page, /wasmtest\.sav$/);
+		check('save: the game deletes the save file', wiped.length === 0, JSON.stringify(wiped));
+		await page.waitForTimeout(2500);
+		await reloadPage(page);
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1000);
+		const gone = await homeFiles(page, /wasmtest\.sav$/);
+		check('save: it is still gone after reloading the page', gone.length === 0, JSON.stringify(gone));
 	} catch (error) {
 		check('save: test completed', false, String(error));
 	}
 	await saveLog(page, 'savegame.log');
 	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
 	check('save: no page errors', unexpected.length === 0, unexpected.join(' | '));
-	await page.close();
+	await closePage(page);
 }
 
 // Mouse capture and window size, with the page left to its defaults: no
@@ -579,8 +740,9 @@ async function testInput(browser) {
 		const wasFullscreen = await page.evaluate(() => document.fullscreenElement !== null);
 		check('fullscreen: the button takes the game fullscreen', wasFullscreen);
 		check('fullscreen: engine keeps running', (await shellState(page)) === 'running', await shellError(page));
-		await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen() : null));
+		await page.click('#fullscreen', { force: true });
 		await page.waitForTimeout(4000);
+		check('fullscreen: the button leaves it again', await page.evaluate(() => document.fullscreenElement === null));
 		const windowed = await canvasSize();
 		check('fullscreen: back in the window the size is the window\'s again',
 			windowed.width === WIDTH && windowed.height === HEIGHT, JSON.stringify(windowed));
@@ -603,7 +765,7 @@ async function testInput(browser) {
 	await saveLog(page, 'input.log');
 	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
 	check('input: no page errors', unexpected.length === 0, unexpected.join(' | '));
-	await page.close();
+	await closePage(page);
 }
 
 // The launcher's own controls: pick files, pick a folder, drop files, and
@@ -664,7 +826,7 @@ async function testLauncher(browser) {
 		check('launcher: the menu is drawn', first.deviation > 10, `deviation ${first.deviation.toFixed(1)}`);
 
 		// the next visit: no picking
-		await page.reload();
+		await reloadPage(page);
 		await ready();
 		check('launcher: the stored copy is offered on the next visit',
 			!(await hidden('stored')) && /assets_wasmtest\.pk3/.test(await text('stored-list')), await text('stored-list'));
@@ -678,20 +840,58 @@ async function testLauncher(browser) {
 		await saveLog(page, 'launcher.log');
 
 		// and removing it
-		await page.reload();
+		await reloadPage(page);
 		await ready();
 		await page.click('#forget-stored');
 		await page.waitForFunction(() => document.getElementById('stored').hidden, null, { timeout: 10000 }).catch(() => {});
 		check('launcher: the stored copy can be removed', await hidden('stored'));
-		await page.reload();
+		await reloadPage(page);
 		await ready();
 		check('launcher: it stays removed', await hidden('stored'));
+
+		// no room for a copy (a private window has little): the game starts
+		// from the files as picked, and no half copy is left behind
+		await page.evaluate(() => {
+			const createWritable = FileSystemFileHandle.prototype.createWritable;
+			FileSystemFileHandle.prototype.createWritable = async function create(...options) {
+				const writable = await createWritable.apply(this, options);
+				writable.write = async () => {
+					throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+				};
+				return writable;
+			};
+		});
+		await page.setInputFiles('#pick-files', pack);
+		await page.click('#play-files');
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		const notKept = (await engineLog(page)).split('\n').find((line) => line.startsWith('[shell] could not keep')) || '';
+		check('launcher: a copy that cannot be stored is reported',
+			notKept === '[shell] could not keep a copy of assets_wasmtest.pk3 in this browser ' +
+				'(The quota has been exceeded.); the game starts from the files as chosen', notKept);
+		check('launcher: the engine starts all the same', (await shellState(page)) === 'running', await shellError(page));
+		check('launcher: and reads the picked pk3', /assets_wasmtest\.pk3/.test(await loadedPaks()));
+		await reloadPage(page);
+		await ready();
+		check('launcher: no part of the failed copy is left', await hidden('stored'));
+		const leftOver = await page.evaluate(async () => {
+			const files = [];
+			const list = async (directory, path) => {
+				for await (const [name, handle] of directory.entries()) {
+					if (handle.kind === 'file') files.push(path + name);
+					else await list(handle, `${path}${name}/`);
+				}
+			};
+			await list(await navigator.storage.getDirectory(), '');
+			return files;
+		});
+		check('launcher: the browser\'s storage holds no file', leftOver.length === 0, leftOver.join(' '));
 	} catch (error) {
 		check('launcher: test completed', false, String(error));
 	}
 	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
 	check('launcher: no page errors', unexpected.length === 0, unexpected.join(' | '));
-	await page.close();
+	await closePage(page);
 	rmSync(join(outDir, 'launcher'), { recursive: true, force: true });
 }
 
@@ -816,7 +1016,7 @@ async function testBigPak() {
 		check('bigpak: memory use stays near the size of the files', peak < megabytes * 1.6 + 700,
 			`files ${megabytes} MB, page process ${afterPicked.toFixed(0)} MB, peak ${peak.toFixed(0)} MB`);
 
-		await page.reload();
+		await reloadPage(page);
 		await page.evaluate(() => window.openjk.shell.ready);
 		const stored = await page.evaluate(() => document.getElementById('stored-list').textContent);
 		check('bigpak: the big pk3 was stored in the browser', stored.includes('assets_dummy.pk3'), stored);
@@ -826,7 +1026,7 @@ async function testBigPak() {
 			`page process ${pageProcessMemory().toFixed(0)} MB, peak ${peak.toFixed(0)} MB`);
 		await saveLog(page, 'bigpak.log');
 
-		await page.reload();
+		await reloadPage(page);
 		await page.evaluate(() => window.openjk.shell.ready);
 		await page.click('#forget-stored');
 		await page.waitForFunction(() => document.getElementById('stored').hidden, null, { timeout: 30000 }).catch(() => {});
@@ -837,8 +1037,456 @@ async function testBigPak() {
 	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
 	check('bigpak: no page errors', unexpected.length === 0, unexpected.join(' | '));
 	check('bigpak: wrote a file of the intended size', bytes > megabytes * 1024 * 1024, `${bytes} bytes`);
+	await closePage(page);
 	await context.close();
 	rmSync(dir, { recursive: true, force: true });
+}
+
+// The page script's helpers, called directly (the script is a module and
+// exports them), and the start page's controls. No engine is started.
+async function testHelpers(browser) {
+	const { page, problems } = await openPage(browser, 'helpers=1');   // no forced size
+	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	const text = (id) => page.evaluate((element) => document.getElementById(element).textContent.trim(), id);
+	try {
+		await page.evaluate(() => window.openjk.shell.ready);
+
+		// which files of a selection are the game's
+		const picked = await page.evaluate(async () => {
+			const { gamePaks } = await import('./openjk.js');
+			const names = (paths) => gamePaks(paths.map((path) => ({ name: path.split('/').pop(), relativePath: path })))
+				.map((file) => file.name);
+			return {
+				folder: names(['GameData/base/assets1.pk3', 'GameData/base/assets0.pk3', 'GameData/Base/extra.PK3',
+					'GameData/base/readme.txt', 'GameData/mod/mod.pk3', 'GameData/top.pk3']),
+				noBase: names(['stuff/one.pk3', 'stuff/deeper/two.pk3', 'stuff/notes.txt']),
+				loose: names(['b.pk3', 'a.pk3', 'A.PK3']),
+				none: names(['a.txt']),
+			};
+		});
+		check('helpers: a game folder gives the pk3 files of its base folder, in order',
+			same(picked.folder, ['assets0.pk3', 'assets1.pk3', 'extra.PK3']), JSON.stringify(picked.folder));
+		check('helpers: without a base folder, the pk3 files at the top', same(picked.noBase, ['one.pk3']), JSON.stringify(picked.noBase));
+		check('helpers: a name given twice counts once', same(picked.loose, ['A.PK3', 'b.pk3']), JSON.stringify(picked.loose));
+		check('helpers: no pk3 files, nothing', same(picked.none, []), JSON.stringify(picked.none));
+
+		// a dropped folder, read the way the browser hands it over
+		const dropped = await page.evaluate(async () => {
+			const { droppedFiles, gamePaks } = await import('./openjk.js');
+			const file = (path) => ({
+				isFile: true, isDirectory: false, fullPath: path, file: (done) => done(new File(['x'], path.split('/').pop())),
+			});
+			const dir = (path, children) => ({
+				isFile: false,
+				isDirectory: true,
+				fullPath: path,
+				createReader: () => {
+					// entries come in batches, and an empty batch ends them
+					const batches = [children.slice(0, 1), children.slice(1), []];
+					return { readEntries: (done) => done(batches.shift()) };
+				},
+			});
+			const tree = dir('/GameData', [
+				file('/GameData/readme.txt'),
+				dir('/GameData/base', [
+					file('/GameData/base/assets0.pk3'),
+					file('/GameData/base/assets1.pk3'),
+					dir('/GameData/base/a', [dir('/GameData/base/a/b', [file('/GameData/base/a/b/deep.pk3')])]),
+				]),
+			]);
+			const files = await droppedFiles({ items: [{ webkitGetAsEntry: () => tree }, { webkitGetAsEntry: () => null }, {}], files: [] });
+			const plain = await droppedFiles({ items: [{}], files: [new File(['x'], 'loose.pk3')] });
+			return { all: files.map((entry) => entry.relativePath), paks: gamePaks(files).map((entry) => entry.name), plain: plain.map((entry) => entry.name) };
+		});
+		check('helpers: a dropped folder is read through, but not endlessly deep',
+			same(dropped.all, ['/GameData/readme.txt', '/GameData/base/assets0.pk3', '/GameData/base/assets1.pk3']), JSON.stringify(dropped.all));
+		check('helpers: and gives the pk3 files of base', same(dropped.paks, ['assets0.pk3', 'assets1.pk3']), JSON.stringify(dropped.paks));
+		check('helpers: dropped plain files are taken as they are', same(dropped.plain, ['loose.pk3']), JSON.stringify(dropped.plain));
+
+		// downloads, whatever the server says about their length
+		const fetched = await page.evaluate(async () => {
+			const { fetchBytes } = await import('./openjk.js');
+			const realFetch = window.fetch;
+			const body = new Uint8Array(2500000).map((_, i) => (i * 7) % 251);
+			const sum = (bytes) => bytes.reduce((a, b) => (a * 31 + b) % 1000003, 7);
+			const respond = (headers, status = 200) => {
+				const stream = new ReadableStream({
+					start(controller) {
+						for (let at = 0; at < body.length; at += 300000) {
+							controller.enqueue(body.slice(at, at + 300000));
+						}
+						controller.close();
+					},
+				});
+				return new Response(stream, { status, statusText: status === 200 ? 'OK' : 'Not Found', headers });
+			};
+			const attempt = async (response) => {
+				window.fetch = async () => response;
+				try {
+					const bytes = await fetchBytes('/thing', 'the thing');
+					return {
+						length: bytes.length,
+						intact: bytes.length === body.length && sum(bytes) === sum(body),
+						ownBuffer: bytes.byteLength === bytes.buffer.byteLength,
+					};
+				} catch (error) {
+					return { error: error.message };
+				} finally {
+					window.fetch = realFetch;
+				}
+			};
+			return {
+				exact: await attempt(respond({ 'Content-Length': String(body.length) })),
+				unknown: await attempt(respond({})),
+				compressed: await attempt(respond({ 'Content-Length': '700000' })),
+				overstated: await attempt(respond({ 'Content-Length': '4000000' })),
+				missing: await attempt(respond({}, 404)),
+				empty: await attempt(new Response(null, { status: 200 })),
+			};
+		});
+		const whole = (result) => result.intact === true && result.ownBuffer === true;
+		check('download: with the length the server gives', whole(fetched.exact), JSON.stringify(fetched.exact));
+		check('download: with no length given', whole(fetched.unknown), JSON.stringify(fetched.unknown));
+		// a compressed transfer: the length given is that of the compressed data
+		check('download: with more data than the length given', whole(fetched.compressed), JSON.stringify(fetched.compressed));
+		check('download: with less data than the length given', whole(fetched.overstated), JSON.stringify(fetched.overstated));
+		check('download: a missing file is an error that names it',
+			/Could not download the thing \(404 Not Found\)/.test(fetched.missing.error || ''), JSON.stringify(fetched.missing));
+		check('download: an empty answer is empty', fetched.empty.length === 0, JSON.stringify(fetched.empty));
+
+		const read = await page.evaluate(async () => {
+			const { readBlob } = await import('./openjk.js');
+			const bytes = new Uint8Array(300000).map((_, i) => i % 199);
+			const out = await readBlob(new Blob([bytes]), 'blob');
+			return out.length === bytes.length && out.every((value, i) => value === bytes[i]);
+		});
+		check('helpers: a file is read into memory byte for byte', read && (await text('status')) === 'Reading blob: 100%', await text('status'));
+
+		// the size the engine is asked to render at
+		const sizes = [];
+		for (const [width, height] of [[2400, 1000], [1001, 701], [500, 300]]) {
+			await page.setViewportSize({ width, height });
+			sizes.push(await page.evaluate(async () => (await import('./openjk.js')).renderSize()));
+		}
+		check('size: a very wide window is rendered 1920 wide', same(sizes[0], { width: 1920, height: 800 }), JSON.stringify(sizes[0]));
+		check('size: odd sizes are made even', same(sizes[1], { width: 1000, height: 700 }), JSON.stringify(sizes[1]));
+		check('size: never below 640x480', same(sizes[2], { width: 640, height: 480 }), JSON.stringify(sizes[2]));
+		const dense = await browser.newPage({ viewport: { width: 500, height: 400 }, deviceScaleFactor: 3 });
+		await dense.goto(baseUrl);
+		const denseSize = await dense.evaluate(async () => (await import('./openjk.js')).renderSize());
+		await dense.close();
+		check('size: at most two device pixels per CSS pixel', same(denseSize, { width: 1000, height: 800 }), JSON.stringify(denseSize));
+		check('size: resizing the start page starts nothing',
+			(await shellState(page)) === 'idle' && !(await engineLog(page)).includes('window resized'));
+
+		// the picture is scaled to fit the window, whatever size it was rendered at
+		const fit = await page.evaluate(() => {
+			const canvas = document.getElementById('canvas');
+			const shown = () => `${canvas.style.width} ${canvas.style.height}`;
+			const out = { window: `${window.innerWidth}x${window.innerHeight}` };
+			for (const [name, width, height] of [['wide', 1000, 300], ['tall', 250, 600], ['none', 0, 600], ['flat', 250, 0]]) {
+				canvas.width = width;
+				canvas.height = height;
+				window.dispatchEvent(new Event('resize'));
+				out[name] = shown();
+			}
+			return out;
+		});
+		check('size: the picture fills the window\'s width or its height, in proportion',
+			fit.window === '500x300' && fit.wide === '500px 150px' && fit.tall === '125px 300px', JSON.stringify(fit));
+		check('size: a canvas without a size is left as it is', fit.none === fit.tall && fit.flat === fit.tall, JSON.stringify(fit));
+
+		// the start page's controls
+		await page.setInputFiles('#pick-files', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a pk3') });
+		check('launcher: a selection without pk3 files says so',
+			(await text('picked')) === 'No .pk3 files in that selection.' && await page.evaluate(() => document.getElementById('play-files').hidden),
+			await text('picked'));
+		const drag = await page.evaluate(() => {
+			const target = document.getElementById('own-files');
+			const over = new DragEvent('dragover', { bubbles: true, cancelable: true });
+			target.dispatchEvent(over);
+			const marked = target.classList.contains('drop-target');
+			target.dispatchEvent(new DragEvent('dragleave', { bubbles: true }));
+			return { accepted: over.defaultPrevented, marked, unmarked: !target.classList.contains('drop-target') };
+		});
+		check('launcher: dragging over the panel marks it as a place to drop', drag.accepted && drag.marked && drag.unmarked, JSON.stringify(drag));
+		const drop = (entry) => page.evaluate((source) => {
+			const event = new Event('drop', { bubbles: true, cancelable: true });
+			// eslint-disable-next-line no-eval
+			event.dataTransfer = { items: [{ webkitGetAsEntry: () => (0, eval)(`(${source})`) }], files: [] };
+			document.getElementById('own-files').dispatchEvent(event);
+		}, entry);
+		await drop(`{ isFile: true, isDirectory: false, fullPath: '/base/dropped.pk3', file: (done) => done(new File(['x'], 'dropped.pk3')) }`);
+		await page.waitForTimeout(300);
+		check('launcher: a dropped file is listed', /^1 file\(s\).*dropped\.pk3$/.test(await text('picked')), await text('picked'));
+		await drop(`{ isFile: true, isDirectory: false, fullPath: '/base/bad.pk3', file: (done, failed) => failed(new Error('unreadable')) }`);
+		await page.waitForTimeout(300);
+		check('launcher: a drop that cannot be read says so', /Could not read what was dropped: .*unreadable/.test(await text('status')), await text('status'));
+		const asks = await page.evaluate(() => {
+			const event = new Event('beforeunload', { cancelable: true });
+			window.dispatchEvent(event);
+			return event.defaultPrevented;
+		});
+		check('leave: the start page can be left without a question', asks === false);
+	} catch (error) {
+		check('helpers: test completed', false, String(error));
+	}
+	check('helpers: no page errors', problems.length === 0, problems.join(' | '));
+	await closePage(page);
+
+	// A browser that does not give pages a private file store.
+	const bare = await openPage(browser, 'helpers=2', () => {
+		Object.defineProperty(StorageManager.prototype, 'getDirectory', { value: undefined });
+	});
+	try {
+		await bare.page.evaluate(() => window.openjk.shell.ready);
+		const offered = await bare.page.evaluate(() => ({
+			keep: !document.getElementById('keep-option').hidden,
+			stored: !document.getElementById('stored').hidden,
+		}));
+		check('launcher: without a file store no copy is offered', !offered.keep && !offered.stored, JSON.stringify(offered));
+	} catch (error) {
+		check('helpers: test completed', false, String(error));
+	}
+	check('helpers: no page errors without a file store', bare.problems.length === 0, bare.problems.join(' | '));
+	await closePage(bare.page);
+
+	// The test pack is missing from the server.
+	const failing = await openPage(browser, `w=${WIDTH}&h=${HEIGHT}`);
+	try {
+		await failing.page.route('**/testpack/**', (route) => route.fulfill({ status: 404, body: 'gone' }));
+		await failing.page.click('#play-test');
+		await failing.page.waitForFunction(() => window.openjk.shell.state === 'error', null, { timeout: 60000 }).catch(() => {});
+		const shown = await failing.page.evaluate(() => ({
+			open: document.getElementById('error-dialog').open,
+			title: document.getElementById('error-title').textContent,
+			message: document.getElementById('error-message').textContent,
+			status: document.getElementById('status').textContent,
+			statusIsError: document.getElementById('status').classList.contains('error'),
+		}));
+		check('start: a failed download is shown as the reason', shown.open && shown.title === 'Could not start the engine'
+			&& /Could not download the test level \(404/.test(shown.message), JSON.stringify(shown));
+		check('start: the start page says that it could not start', shown.statusIsError && /Could not start/.test(shown.status), shown.status);
+		await collectScriptCoverage(failing.page);
+		await failing.page.unroute('**/testpack/**');
+		await failing.page.click('#error-reload');
+		await failing.page.waitForFunction(() => window.openjk && window.openjk.shell.state === 'idle'
+			&& !document.getElementById('error-dialog').open, null, { timeout: 30000 }).catch(() => {});
+		check('start: "Reload the page" brings the start page back', (await shellState(failing.page)) === 'idle');
+	} catch (error) {
+		check('helpers: test completed', false, String(error));
+	}
+	await closePage(failing.page);
+}
+
+// Things going wrong while the engine runs, and how the page and the engine
+// take it.
+async function testFailures(browser) {
+	const start = (extra = '') => openPage(browser,
+		`autostart=test&w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(`${ENGINE_ARGS}${extra}`)}`);
+
+	// An unknown renderer name, from a settings file of another build say:
+	// the engine reports it and uses its default renderer, as on the desktop.
+	const { page, problems } = await start(' +set cl_renderer nosuch');
+	try {
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		const log = await engineLog(page);
+		check('renderer: an unknown one is reported', /Sys_LoadDll\(nosuch_wasm32\.so\) failed/.test(log) && log.includes('trying to load fallback renderer'));
+		check('renderer: the default one takes over',
+			(await page.evaluate(() => window.openjk.cvar('cl_renderer'))) === 'rdsp-vanilla' && (await shellState(page)) === 'running',
+			await shellError(page));
+		const menu = await captureCanvas(page, 'failures-fallback.png');
+		check('renderer: the menu is drawn', menu.deviation > 10, `deviation ${menu.deviation.toFixed(1)}`);
+
+		// the Log button
+		await page.click('#show-log', { force: true });
+		const shown = await page.evaluate(() => ({
+			open: document.getElementById('log-dialog').open,
+			text: document.getElementById('log').textContent,
+		}));
+		check('log: the button shows the engine\'s output', shown.open && shown.text.includes('Common Initialization Complete'));
+		await exec(page, 'echo LOG_DIALOG_LIVE');
+		const live = await page.waitForFunction(() => document.getElementById('log').textContent.includes('LOG_DIALOG_LIVE'),
+			null, { timeout: 10000 }).then(() => true, () => false);
+		check('log: new output appears while it is open', live);
+		await page.click('#log-dialog button');
+		check('log: it closes', !(await page.evaluate(() => document.getElementById('log-dialog').open)));
+
+		const asks = await page.evaluate(() => {
+			const event = new Event('beforeunload', { cancelable: true });
+			window.dispatchEvent(event);
+			return event.defaultPrevented;
+		});
+		check('leave: a running game is not left without a question', asks === true);
+
+		// The engine's frame limiter waits by sleeping, which the page's main
+		// thread must not do: frames are paced by the browser.
+		await exec(page, 'set com_maxfps 20');
+		await page.waitForTimeout(1500);
+		let mark = await logLength(page);
+		await exec(page, 'echo FRAME_CAP_OK');
+		const capped = await waitForLog(page, 'FRAME_CAP_OK', { from: mark, timeout: 10000 }).then(() => true, () => false);
+		check('frame cap: the engine keeps going with a low com_maxfps', capped && (await shellState(page)) === 'running', await shellError(page));
+
+		// A module whose stored image is gone cannot be put back to its
+		// initial state. The engine must stop and say so, not carry on with
+		// what the module was left with.
+		await page.evaluate(() => {
+			delete window.openjk.shell.module.openjkSideModules['rdsp-vanilla_wasm32.so'];
+		});
+		mark = await logLength(page);
+		await exec(page, 'vid_restart');
+		await page.waitForFunction(() => window.openjk.shell.state === 'error', null, { timeout: 30000 }).catch(() => {});
+		const error = (await shellError(page)) || '';
+		check('reset: a module that cannot be reset stops the engine and says why',
+			/Could not restore the initial state of rdsp-vanilla_wasm32\.so/.test(error), error);
+		check('reset: the error is shown', await page.evaluate(() => document.getElementById('error-dialog').open));
+	} catch (error) {
+		check('failures: test completed', false, String(error));
+	}
+	await saveLog(page, 'failures.log');
+	check('failures: no page errors', problems.length === 0, problems.join(' | '));
+	await closePage(page);
+
+	// Anything that goes wrong in the page while the engine runs: a trap in
+	// the engine arrives like the first, a failed promise like the second.
+	const crashes = [
+		['an uncaught error', 'TEST_UNCAUGHT', () => setTimeout(() => { throw new Error('TEST_UNCAUGHT'); }, 0)],
+		['a failed promise', 'TEST_REJECTED', () => { Promise.reject(new Error('TEST_REJECTED')); }],
+	];
+	for (const [what, token, trigger] of crashes) {
+		const crash = await start();
+		try {
+			await waitForLog(crash.page, 'Common Initialization Complete');
+			await crash.page.waitForTimeout(1000);
+			await crash.page.evaluate(trigger);
+			await crash.page.waitForFunction(() => window.openjk.shell.state === 'error', null, { timeout: 15000 }).catch(() => {});
+			const shown = await crash.page.evaluate(() => ({
+				open: document.getElementById('error-dialog').open,
+				title: document.getElementById('error-title').textContent,
+				message: document.getElementById('error-message').textContent,
+				logged: window.openjk.shell.log.some((line) => line.startsWith('[shell] u')),
+			}));
+			check(`crash: ${what} is shown as a crash, with the log`,
+				shown.open && shown.title === 'The engine crashed' && shown.message.includes(token) && shown.logged, JSON.stringify(shown));
+		} catch (error) {
+			check('failures: test completed', false, String(error));
+		}
+		const unexpected = crash.problems.filter((problem) => !problem.includes(token));
+		check(`crash: nothing else went wrong (${what})`, unexpected.length === 0, unexpected.join(' | '));
+		await closePage(crash.page);
+	}
+
+	// The engine's main() fails. Either it just throws, or the engine has
+	// reported an error of its own first: then that one is to stay on screen.
+	// main() is replaced for this, on the engine as the page set it up.
+	const replaceMain = (reportFirst) => {
+		let wrapped;
+		Object.defineProperty(window, 'createOpenJK', {
+			configurable: true,
+			get: () => wrapped,
+			set(factory) {
+				wrapped = async (options) => {
+					const module = await factory(options);
+					module.callMain = () => {
+						if (reportFirst) options.openjkOnError('TEST_ENGINE_ERROR', 'TEST_ENGINE_LOG');
+						throw new Error('TEST_MAIN_FAILED');
+					};
+					return module;
+				};
+			},
+		});
+	};
+	for (const reportFirst of [false, true]) {
+		const failed = await openPage(browser, `autostart=test&w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(ENGINE_ARGS)}`,
+			`(${replaceMain})(${reportFirst})`);
+		try {
+			await failed.page.waitForFunction(() => window.openjk.shell.log.some((line) => line.includes('TEST_MAIN_FAILED')),
+				null, { timeout: 60000 });
+			await failed.page.waitForTimeout(300);
+			const shown = await failed.page.evaluate(() => ({
+				open: document.getElementById('error-dialog').open,
+				title: document.getElementById('error-title').textContent,
+				message: document.getElementById('error-message').textContent,
+				log: document.getElementById('error-log').textContent,
+				status: document.getElementById('status').textContent,
+				state: window.openjk.shell.state,
+			}));
+			if (reportFirst) {
+				check('start: an error the engine reported is not replaced by what failed after it',
+					shown.open && shown.state === 'error' && shown.title === 'The engine stopped' && shown.message === 'TEST_ENGINE_ERROR' &&
+						shown.log === 'TEST_ENGINE_LOG' && !shown.status.includes('Could not start'), JSON.stringify(shown).slice(0, 300));
+			} else {
+				check('start: a main() that fails is shown as a failed start',
+					shown.open && shown.state === 'error' && shown.title === 'Could not start the engine' && shown.message === 'TEST_MAIN_FAILED' &&
+						shown.status === 'Could not start. See the log for details.', JSON.stringify(shown).slice(0, 300));
+			}
+		} catch (error) {
+			check('failures: test completed', false, String(error));
+		}
+		check(`start: nothing else went wrong (${reportFirst ? 'after an engine error' : 'main() fails'})`,
+			failed.problems.length === 0, failed.problems.join(' | '));
+		await closePage(failed.page);
+	}
+}
+
+// Starting from the start page and quitting from the game: in a browser
+// without IndexedDB, so that saved games cannot be kept.
+async function testQuit(browser) {
+	const query = `w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(ENGINE_ARGS)}`;
+	const { page, problems } = await openPage(browser, query, () => {
+		Object.defineProperty(window, 'indexedDB', { value: undefined });
+	});
+	try {
+		await page.evaluate(() => window.openjk.shell.ready);
+		// an impatient double click
+		await page.evaluate(() => {
+			const button = document.getElementById('play-test');
+			button.click();
+			button.click();
+		});
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(2000);
+		const log = await engineLog(page);
+		check('start: a double click starts the engine once',
+			log.split('Common Initialization Complete').length === 2 && (await shellState(page)) === 'running', await shellError(page));
+		check('storage: without IndexedDB the game starts all the same, and says so', log.includes('persistent storage is not available'));
+		const drawn = await captureCanvas(page, 'quit-menu.png');
+		check('start: the menu is drawn', drawn.deviation > 10, `deviation ${drawn.deviation.toFixed(1)}`);
+
+		// "Quit" ends the engine; the page then loads its start page again.
+		// Stop that request, so that what the page did can still be looked at.
+		let reloads = 0;
+		const stopNavigation = (route) => {
+			if (route.request().isNavigationRequest()) {
+				reloads++;
+				return route.abort('aborted');
+			}
+			return route.continue();
+		};
+		await page.route('**/*', stopNavigation);
+		await exec(page, 'quit');
+		await page.waitForFunction(() => window.openjk.shell.state === 'quit', null, { timeout: 30000 }).catch(() => {});
+		await page.waitForTimeout(1500);
+		check('quit: the engine exits', (await shellState(page)) === 'quit'
+			&& (await engineLog(page)).includes('[shell] engine exited with code 0'), await shellState(page));
+		check('quit: the page asks for its start page', reloads === 1, `${reloads} request(s)`);
+		await page.unroute('**/*', stopNavigation);
+		await reloadPage(page);
+		await page.evaluate(() => window.openjk.shell.ready);
+		const again = await page.evaluate(() => ({
+			state: window.openjk.shell.state,
+			launcher: !document.getElementById('launcher').hidden,
+			button: !document.getElementById('play-test').disabled,
+		}));
+		check('quit: the start page is ready for another game', again.state === 'idle' && again.launcher && again.button, JSON.stringify(again));
+	} catch (error) {
+		check('quit: test completed', false, String(error));
+	}
+	const unexpected = problems.filter((problem) => !/^requestfailed: /.test(problem));
+	check('quit: no page errors', unexpected.length === 0, unexpected.join(' | '));
+	await closePage(page);
 }
 
 // ------------------------------------------------------------------- main
@@ -847,7 +1495,7 @@ const { server, url: baseUrl } = await serve(distDir);
 const browser = await chromium.launch({ args: BROWSER_ARGS });
 
 const tests = { 'no-assets': testNoAssets, menu: testMenu, level: testLevel, combat: testCombat, save: testSaveGame, input: testInput,
-	launcher: testLauncher, bigpak: testBigPak };
+	launcher: testLauncher, bigpak: testBigPak, helpers: testHelpers, failures: testFailures, quit: testQuit };
 const selected = process.argv.slice(4);
 try {
 	for (const [name, test] of Object.entries(tests)) {
@@ -859,6 +1507,7 @@ try {
 	await browser.close();
 	server.close();
 }
+writeScriptCoverage();
 
 const failed = results.filter((result) => !result.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed. Output: ${outDir}`);

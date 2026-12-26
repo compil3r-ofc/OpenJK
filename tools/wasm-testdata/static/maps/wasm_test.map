@@ -558,9 +558,7 @@ wasmtest/arch
 "classname" "waypoint"
 "origin" "0 1040 32"
 "targetname" "wp_b3"
-"target" "wp_b6"
-"target2" "wp_b8"
-"target3" "wp_d1"
+"target" "wp_d1"
 }
 // entity 25
 {

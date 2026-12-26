@@ -100,32 +100,3 @@ def thud(seconds=0.18, freq=70.0, volume=0.8):
     n = int(RATE * seconds)
     return _wav([volume * math.exp(-8 * i / n) * math.sin(2 * math.pi * freq * (1 - 0.5 * i / n) * i / RATE)
                  for i in range(n)])
-
-
-def rattle(seconds=0.4, seed=4, volume=0.5):
-    """Dry bone clatter for the skeleton."""
-    r = random.Random(seed)
-    n = int(RATE * seconds)
-    out = [0.0] * n
-    for _ in range(9):
-        start = r.randrange(0, n - 800)
-        f = r.uniform(900, 2400)
-        for i in range(700):
-            out[start + i] += math.exp(-i / 90.0) * math.sin(2 * math.pi * f * i / RATE)
-    return _wav([volume * 0.6 * s for s in out])
-
-
-def tone_music(seconds=8.0, volume=0.25):
-    """A slow, original modal arpeggio for the level's ambient track."""
-    notes = [146.83, 174.61, 220.0, 261.63, 220.0, 174.61, 196.0, 233.08]
-    n = int(RATE * seconds)
-    per = n // len(notes)
-    out = []
-    for k, f in enumerate(notes):
-        for i in range(per):
-            e = _env(i, per, 0.08, 0.5)
-            t = i / RATE
-            out.append(volume * e * (math.sin(2 * math.pi * f * t)
-                                     + 0.4 * math.sin(2 * math.pi * f * 2 * t)
-                                     + 0.25 * math.sin(2 * math.pi * f * 0.5 * t)))
-    return _wav(out)

@@ -29,7 +29,7 @@ def tint(gray, dark, light):
     """Map a grayscale image onto a two-colour ramp."""
     out = Image.new("RGB", gray.size)
     px = []
-    for v in gray.getdata():
+    for v in gray.convert("L").tobytes():
         t = v / 255.0
         px.append(tuple(int(dark[i] + (light[i] - dark[i]) * t) for i in range(3)))
     out.putdata(px)
@@ -77,7 +77,6 @@ def wood_planks(size=256, seed=3):
     for p in range(4):
         base = 80 + r.randint(-12, 12)
         for x in range(pw):
-            for_y = None
             shade = base + int(10 * math.sin((x + p * 7) * 0.9))
             d.line([(p * pw + x, 0), (p * pw + x, size)], fill=(shade + 30, shade, shade - 30))
         d.line([(p * pw, 0), (p * pw, size)], fill=(30, 20, 12), width=2)
@@ -129,7 +128,7 @@ def bone(size=128, seed=5):
     return tint(n, (176, 168, 140), (238, 232, 210))
 
 
-def steel(size=128, seed=6):
+def steel(size=128):
     img = Image.new("RGB", (size, size))
     d = ImageDraw.Draw(img)
     for x in range(size):
@@ -138,7 +137,7 @@ def steel(size=128, seed=6):
     return img
 
 
-def flame_sprite(size=64, seed=7):
+def flame_sprite(size=64):
     """Soft orange blob with alpha, for the flame sword particles."""
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     px = img.load()
@@ -166,17 +165,6 @@ def clash_flare(size=128, rays=12):
             core = (1.0 - dist) ** 3
             a = min(1.0, core * 1.1 + 0.3 * ray * (1.0 - dist) ** 1.5)
             px[x, y] = (int(255 * a), int(240 * a), int(200 * a * a + 20 * a))
-    return img
-
-
-def glow_line(w=32, h=64):
-    """Vertical soft line used for additive blade glow and sparks."""
-    img = Image.new("RGB", (w, h))
-    px = img.load()
-    for y in range(h):
-        for x in range(w):
-            a = max(0.0, 1.0 - abs(x - (w - 1) / 2) / (w / 2)) ** 2
-            px[x, y] = (int(255 * a), int(190 * a), int(90 * a))
     return img
 
 

@@ -4,11 +4,16 @@
 #
 #   scripts/wasm/verify.sh
 #
-# 1. builds the native reference (same source tree), captures its menu and
+# 1. runs the unit tests of the test pack's generators and of the scripts
+# 2. builds the native reference (same source tree), captures its menu and
 #    the test level, and has the skeleton fight the wizard
-# 2. builds the WebAssembly distribution
-# 3. runs the browser smoke test against it
-# 4. compares the browser's rendering with the native reference
+# 3. builds the WebAssembly distribution
+# 4. runs the unit tests of the web server and of the engine's JavaScript
+#    library, the latter also on the modules just built
+# 5. runs the browser smoke test against the distribution
+# 6. compares the browser's rendering with the native reference
+#
+# scripts/wasm/coverage.sh measures how much of the port these tests run.
 #
 # Needs: Emscripten (scripts/wasm/setup.sh), CMake, Ninja, Node with
 # Playwright and Chromium, Python 3 with Pillow, and for the native reference
@@ -30,6 +35,10 @@ run() {
 		FAILED+=("$name")
 	fi
 }
+
+step "unit tests (Python)"
+run "test pack generators" python3 -m unittest discover -s "$ROOT/tools/wasm-testdata/tests" -t "$ROOT/tools/wasm-testdata"
+run "scripts" python3 -m unittest discover -s "$ROOT/scripts/wasm/tests"
 
 step "native reference build"
 native_build() {
@@ -86,6 +95,10 @@ wasm_build() {
 	ls -l "$WASM/dist"
 }
 run "wasm build" wasm_build
+
+step "unit tests (Node)"
+run "web server and engine library" env OPENJK_DIST="$WASM/dist" \
+	node --test --test-reporter=dot "$ROOT/scripts/wasm/tests/*.test.mjs"
 
 step "browser smoke test"
 run "browser smoke test" node "$ROOT/scripts/wasm/smoke-test.mjs" "$WASM/dist" "$WASM/test-results"

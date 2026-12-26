@@ -100,24 +100,32 @@ async function fetchBytes(url, label) {
 	if (!response.ok) {
 		throw new Error(`Could not download ${label} (${response.status} ${response.statusText})`);
 	}
-	const total = Number(response.headers.get('Content-Length')) || 0;
-	if (!response.body || !total) {
+	if (!response.body) {
 		return new Uint8Array(await response.arrayBuffer());
 	}
-	const data = new Uint8Array(total);
+	// The length the server gives is only good for showing progress and as a
+	// first guess: for a compressed transfer it is the compressed size, and
+	// what arrives here is larger.
+	const expected = Number(response.headers.get('Content-Length')) || 0;
 	const reader = response.body.getReader();
+	let data = new Uint8Array(expected || 1024 * 1024);
 	let received = 0;
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		if (received + value.length > total) {
-			throw new Error(`${label} is larger than the server said it would be`);
+		if (received + value.length > data.length) {
+			const larger = new Uint8Array(Math.max(data.length * 2, received + value.length));
+			larger.set(data.subarray(0, received));
+			data = larger;
 		}
 		data.set(value, received);
 		received += value.length;
-		setStatus(`Downloading ${label}: ${Math.round((received / total) * 100)}%`);
+		setStatus(expected && received <= expected
+			? `Downloading ${label}: ${Math.round((received / expected) * 100)}%`
+			: `Downloading ${label}: ${megabytes(received)}`);
 	}
-	return data.subarray(0, received);
+	// exactly the bytes, in a buffer of its own: the filesystem may keep it
+	return received === data.length ? data : data.slice(0, received);
 }
 
 const megabytes = (bytes) => `${Math.round(bytes / (1024 * 1024))} MB`;
@@ -489,15 +497,9 @@ async function startEngine(files) {
 	shell.state = 'running';
 	log(`[shell] starting engine: ${args.join(' ')}`);
 
-	try {
-		module.callMain(args);
-	} catch (err) {
-		// "unwind" is how Emscripten leaves main() while keeping the frame
-		// callback alive; anything else is a real failure.
-		if (err !== 'unwind' && !(err && err.name === 'ExitStatus')) {
-			throw err;
-		}
-	}
+	// Returns once main() has set up the frame callback, or after the engine
+	// has stopped itself with an error; throws if main() fails otherwise.
+	module.callMain(args);
 	fitCanvas();
 	canvas.focus();
 }
@@ -632,3 +634,6 @@ switch (params.get('autostart')) {
 	default:
 		break;
 }
+
+// The helpers that can be tried without starting the engine, for the tests.
+export { droppedFiles, fetchBytes, gamePaks, readBlob, renderSize };

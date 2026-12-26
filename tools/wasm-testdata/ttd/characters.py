@@ -321,13 +321,13 @@ class Clips:
         self.add("dead", [fallen(1.0)] * 2, fps=5, loop=True)
         self.add("getup", fall[::-1], fps=14)
 
-    def frame_count(self):
-        return len(self.rig.frames)
-
 
 # ----------------------------------------------------------- animation.cfg
 
 _SWORD_ANIM = re.compile(r"^BOTH_([ATSRBDPKVH])[1-7]_(..)_(..)$")
+# going down into a crouch; every other animation with CROUCH in its name is
+# played while crouched, or (UNCROUCH) on the way up
+_CROUCH_DOWN = re.compile(r"^BOTH_CROUCH\d$")
 _KEYWORDS = (
     # first match wins
     (("DEADFLOP", "DEAD", "LYINGDEATH"), "dead"),
@@ -375,6 +375,8 @@ def animation_cfg(clips, anim_names):
                                                                     "SPIN", "KATA", "FJSS", "KICK", "SWEEP")):
             clip = "swing_TR_BL"
             clips.sword_move(clip, "TR", "BL", 9, True)
+        elif _CROUCH_DOWN.match(name):
+            clip = "crouchdown"
         elif name.startswith(("BOTH_", "LEGS_")):
             for keywords, target in _KEYWORDS:
                 if any(k in name for k in keywords):
@@ -633,7 +635,7 @@ def build_skeleton(rig):
 
 # -------------------------------------------------------------------- swords
 
-def build_sword(directory, blade_length=30.0, blade_width=1.25, flame=False):
+def build_sword(directory, blade_length=30.0, blade_width=1.25):
     """A sword as a weapon model: grip at the origin, blade along +Z.
 
     Returns (skeleton, mesh). The game takes the blade's position and

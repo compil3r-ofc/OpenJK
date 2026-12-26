@@ -490,6 +490,15 @@ if(BuildSPEngine OR BuildJK2SPEngine)
 				"$<$<CONFIG:Debug>:-sASSERTIONS=2>"
 				"$<$<CONFIG:Debug>:-gsource-map>"
 				)
+			if(WasmCoverage)
+				# Source coverage of the engine with LLVM's instrumentation, for
+				# scripts/wasm/coverage.sh.  -g2 keeps the coverage map in the
+				# linked file.  Only the main module: the game and the renderer
+				# have their memory, counters included, reset on every reload.
+				target_compile_options(${ProjectName} PRIVATE -fprofile-instr-generate -fcoverage-mapping)
+				target_compile_definitions(${ProjectName} PRIVATE OPENJK_COVERAGE)
+				target_link_options(${ProjectName} PRIVATE -fprofile-instr-generate -g2)
+			endif()
 		endif()
 	endfunction(add_sp_project)
 	if(BuildSPEngine)

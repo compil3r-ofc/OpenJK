@@ -132,16 +132,6 @@ def quaternion(m):
     return tuple(-c for c in q) if q[0] < 0 else q
 
 
-def slerp_rot(a, b, t):
-    """Interpolates between two rotation matrices along the shortest arc."""
-    delta = mat_mul(transpose(a), b)
-    w, x, y, z = quaternion(delta)
-    angle = 2.0 * math.degrees(math.acos(max(-1.0, min(1.0, w))))
-    if angle < 1e-4:
-        return a
-    return mat_mul(a, rot_axis((x, y, z), angle * t))
-
-
 # -------------------------------------------------------------------- affine
 
 def xf_mul(a, b):
@@ -202,11 +192,6 @@ class Pose:
         self.rel = {}
         self.abs = {}
         self.offset = {}
-
-    def copy(self):
-        p = Pose()
-        p.rel, p.abs, p.offset = dict(self.rel), dict(self.abs), dict(self.offset)
-        return p
 
 
 class Skeleton:

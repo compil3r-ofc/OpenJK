@@ -75,6 +75,13 @@ export function serve(directory, port = 0, host = '127.0.0.1') {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const directory = process.argv[2] || 'build-wasm/dist';
 	const port = Number(process.argv[3] || 8080);
-	const { url } = await serve(directory, port);
+	const { server, url } = await serve(directory, port);
 	console.log(`Serving ${resolve(directory)} at ${url}`);
+	// stop when asked to, without waiting for connections a browser keeps open
+	for (const signal of ['SIGINT', 'SIGTERM']) {
+		process.on(signal, () => {
+			server.closeAllConnections();
+			server.close(() => process.exit(0));
+		});
+	}
 }

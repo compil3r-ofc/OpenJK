@@ -4,6 +4,8 @@
 #
 #   scripts/wasm/build.sh            release build into build-wasm/
 #   BUILD_TYPE=Debug scripts/wasm/build.sh
+#   WASM_COVERAGE=1 BUILD_DIR=build-wasm-cov scripts/wasm/build.sh
+#                                    instrumented build, see coverage.sh
 #
 # Output: $BUILD_DIR/dist/
 set -euo pipefail
@@ -28,8 +30,13 @@ if ! command -v emcmake >/dev/null 2>&1; then
 	fi
 fi
 
+COVERAGE=OFF
+if [ -n "${WASM_COVERAGE:-}" ] && [ "$WASM_COVERAGE" != 0 ]; then
+	COVERAGE=ON
+fi
+
 emcmake cmake -G Ninja -S "$ROOT" -B "$BUILD_DIR" \
-	-DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+	-DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DWasmCoverage="$COVERAGE" \
 	-DBuildSPEngine=ON -DBuildSPGame=ON -DBuildSPRdVanilla=ON \
 	-DBuildMPEngine=OFF -DBuildMPRdVanilla=OFF -DBuildMPRend2=OFF -DBuildMPDed=OFF \
 	-DBuildMPGame=OFF -DBuildMPCGame=OFF -DBuildMPUI=OFF \

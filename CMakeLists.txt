@@ -89,6 +89,7 @@ if(EMSCRIPTEN)
   set(UseInternalZlibDefault ON)
   set(UseInternalPNGDefault  ON)
   set(UseInternalJPEGDefault ON)
+  option(WasmCoverage "If set, instrument the WebAssembly engine to measure test coverage." OFF)
 endif()
 
 option(UseInternalOpenAL "If set, use bundled OpenAL."  ${UseInternalOpenALDefault})

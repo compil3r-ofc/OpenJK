@@ -94,6 +94,28 @@ void Sys_EmscriptenReportError( const char *error )
 	Sys_JS_Error( error, log );
 }
 
+#ifdef OPENJK_COVERAGE
+/*
+=================
+OpenJK_WriteCoverage
+
+Coverage builds only (WasmCoverage in CMake): writes the execution counts of
+the engine's code to a file in the in-memory filesystem, where the browser
+tests pick it up. Called by them, and when the engine exits.
+=================
+*/
+extern "C" void __llvm_profile_set_filename( const char *name );
+extern "C" int __llvm_profile_write_file( void );
+
+extern "C" EMSCRIPTEN_KEEPALIVE void OpenJK_WriteCoverage( void )
+{
+	// the counts are totals, and a second write would be appended to the first
+	remove( "/openjk.profraw" );
+	__llvm_profile_set_filename( "/openjk.profraw" );
+	__llvm_profile_write_file();
+}
+#endif
+
 /*
 =================
 Sys_EmscriptenExit
@@ -105,6 +127,9 @@ void Sys_EmscriptenExit( int code )
 {
 	emscripten_cancel_main_loop();
 	Sys_JS_Quit( code );
+#ifdef OPENJK_COVERAGE
+	OpenJK_WriteCoverage();
+#endif
 
 	// Not exit(): that would run the static destructors of the game and the
 	// renderer, and those were registered once for every time the module was
@@ -175,8 +200,10 @@ static void Sys_EmscriptenResetModule( sideModule_t *module )
 	const char *marker = (const char *)dlsym( module->handle, "OpenJK_ModuleImageMarker" );
 	if ( !marker || !Sys_JS_RestoreModuleImage( module->name, marker ) )
 	{
-		Com_Printf( S_COLOR_YELLOW "WARNING: could not restore the initial state of %s, it keeps the state it was left in\n", module->name );
-		return;
+		// The module still has the state its last user left behind. Going on
+		// with that ends in a crash somewhere else (the renderer, for one,
+		// would draw into a context that is gone), so stop here and say why.
+		Com_Error( ERR_FATAL, "Could not restore the initial state of %s", module->name );
 	}
 
 	// same order as the dynamic linker
@@ -207,6 +234,16 @@ void *Sys_EmscriptenLoadLibrary( const char *name )
 	void *handle = dlopen( name, RTLD_NOW );
 	if ( !handle )
 		return NULL;
+
+	// Once loading a module has failed, the dynamic linker answers the next
+	// request for the same name with a handle that has nothing behind it.
+	// Every module built for this engine has the marker (see
+	// sys_emscripten_module.c), so nothing else is taken for a module.
+	if ( !dlsym( handle, "OpenJK_ModuleImageMarker" ) )
+	{
+		dlclose( handle );
+		return NULL;
+	}
 
 	sideModule_t *module = NULL;
 	for ( int i = 0; i < MAX_SIDE_MODULES; i++ )

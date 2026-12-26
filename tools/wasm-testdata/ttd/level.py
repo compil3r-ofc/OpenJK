@@ -28,7 +28,6 @@ RUNE = TEX + "rune"
 FOG = TEX + "fog"
 ARCH = TEX + "arch"
 NODRAW = "system/nodraw"
-TRIGGER = "system/trigger"
 
 CONTENTS_DETAIL = 0x8000000
 
@@ -224,9 +223,11 @@ def build():
         "b0": ((0, 570, 32), ("b1", "b4", "b9")),
         "b1": ((0, 740, 32), ("b2", "b5", "b7", "b9")),
         "b2": ((0, 900, 32), ("b3", "b5", "b7")),
-        "b3": ((0, 1040, 32), ("b6", "b8", "d1")),
+        "b3": ((0, 1040, 32), ("d1",)),
         "b4": ((-300, 600, 32), ("b5",)),
         "b5": ((-300, 860, 32), ("b6",)),
+        # the corners behind the far pillars: reached along the walls only,
+        # the straight line from b3 goes through a pillar
         "b6": ((-300, 1040, 32), ()),
         "b7": ((300, 860, 32), ("b8",)),
         "b8": ((300, 1040, 32), ()),

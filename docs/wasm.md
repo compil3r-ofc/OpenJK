@@ -88,6 +88,13 @@ state: zeroed, data segments applied again from the module's file, relocations
 and static constructors run again (`Sys_EmscriptenResetModule` in
 `shared/sys/sys_emscripten.cpp` and `shared/sys/sys_emscripten.js`). Heap
 memory that only the old state pointed to is not recovered; see *Limits*.
+If a module cannot be put back, the engine stops with a fatal error instead
+of carrying on with what the module was left with.
+
+Only the two modules of the build can be loaded. Asking for another one, with
+a `cl_renderer` from the settings of a different build for instance, fails
+the way a missing library does on the desktop, and the engine falls back to
+its default renderer.
 
 ### Renderer
 
@@ -170,11 +177,27 @@ The pack is far from complete. The engine logs many missing retail files
 
     scripts/wasm/verify.sh
 
-builds the native Linux engine from the same tree, runs it under Xvfb with the
-test pack, builds the WebAssembly version, runs the browser tests and compares
-the browser's pictures with the native ones. It exits with status 0 only if
-everything passed. Besides the build tools it needs a C/C++ compiler, SDL2,
-Mesa, Xvfb, xdotool, ImageMagick, and Node with Playwright and Chromium.
+runs the unit tests, builds the native Linux engine from the same tree, runs
+it under Xvfb with the test pack, builds the WebAssembly version, runs the
+browser tests and compares the browser's pictures with the native ones. It
+exits with status 0 only if everything passed. Besides the build tools it
+needs a C/C++ compiler, SDL2, Mesa, Xvfb, xdotool, ImageMagick, and Node with
+Playwright and Chromium.
+
+### Unit tests
+
+    python3 -m unittest discover -s tools/wasm-testdata/tests -t tools/wasm-testdata
+    python3 -m unittest discover -s scripts/wasm/tests
+    node --test "scripts/wasm/tests/*.test.mjs"
+
+| Tests | What they check |
+|-------|-----------------|
+| `tools/wasm-testdata/tests/` | The generators of the test pack, and the pack. Models and animations are read back by a reader written from the engine's own structures and look-ups (`mdx_format.h`, `matcomp.cpp`); the ICARUS script against the ids in the engine's headers; the level's brushes, that its rooms are closed, that its waypoint links can be walked the way the game tries them; that every file the pack's menus, shaders, skins and definitions name is in the pack; that building it twice gives the same bytes. |
+| `scripts/wasm/tests/test_*.py` | The screenshot comparison and the coverage report. |
+| `scripts/wasm/tests/serve.test.mjs` | The web server: content types, paths outside its directory, stopping. |
+| `scripts/wasm/tests/sys-emscripten-js.test.mjs` | The part of the module reset written in JavaScript: reading a module's data segments and putting them back into memory, on modules made by hand and on the two that were built. |
+
+### Browser tests
 
 The browser tests (`scripts/wasm/smoke-test.mjs`) run in headless Chromium
 with WebGL on the SwiftShader software rasteriser. One test can be run alone:
@@ -185,14 +208,62 @@ with WebGL on the SwiftShader software rasteriser. One test can be run alone:
 |------|----------------|
 | `no-assets` | without game data the engine's own fatal error reaches the page |
 | `menu` | start-up, main menu, a dropped and a fatal error |
-| `level` | map load from the menu, walking, turning, sound, `vid_restart`, a second map load |
+| `level` | map load from the menu, walking, turning, sound, `vid_restart`, a second map load, how much memory those two leave behind |
 | `combat` | the wizard kills the skeleton; the skeleton hunts and hits the wizard; its ICARUS script runs |
-| `save` | a saved game survives a page reload and loads to the same position |
+| `save` | a saved game survives a page reload and loads to the same position; a deleted one stays deleted |
 | `input` | mouse capture, Esc, fullscreen, window resize |
-| `launcher` | file picker, folder picker, drop, the stored copy |
+| `launcher` | file picker, folder picker, drop, the stored copy, a copy that cannot be stored |
 | `bigpak` | a 1.3 GB pk3 is picked, stored and started from; memory use |
+| `helpers` | the page's own functions without the engine: choosing pk3 files, reading dropped folders, downloads with and without a known length, the render size; a failed download |
+| `failures` | an unknown renderer, the log window, a module that cannot be reset, errors and failed promises in the page, a `main()` that fails |
+| `quit` | no IndexedDB, a double click on start, `quit` from the game |
 
 `bigpak` writes its 1.3 GB file to the output directory while it runs.
+
+### Coverage
+
+    scripts/wasm/coverage.sh
+
+runs all of the tests above with measurement on and reports, for the lines the
+port added to upstream (the commit in `scripts/wasm/upstream-base.txt`), how
+many were run. It needs coverage.py (`pip install coverage`).
+
+| Code | Measured with | Lines run |
+|------|---------------|-----------|
+| Engine, C++ (`sys_emscripten.cpp` and the port's lines in upstream files) | clang source coverage in a second build (`build-wasm-cov`), the profile written out of the browser by the browser tests | 185 of 195 (94.9%) |
+| Engine, JavaScript (`sys_emscripten.js`, the `EM_JS` blocks) | Node's coverage in the unit tests; the browser's for the `EM_JS` blocks | 119 of 119 |
+| Page (`web/openjk.js`) | the browser's precise coverage during the browser tests | 397 of 397 |
+| Test pack generators | coverage.py | 1425 of 1425 |
+| Scripts (`serve.mjs`, `compare-images.py`, `coverage-report.py`) | Node's coverage, coverage.py | 280 of 280 |
+
+That is 2406 of 2416 lines, as measured when this was written; the script
+prints the current figures and the lines that were not run. The ten engine
+lines that no test runs cannot be reached in this build:
+
+- the notifications to the page in `FS_CopyFile`, `FS_Remove`, `FS_Rename`,
+  `FS_SV_Rename`, `FS_SV_FOpenFileWrite` and `FS_FOpenFileAppend`
+  (`files.cpp`): nothing in this build calls these functions, other than
+  each other. The notifications are there so that a file changed that way
+  would be saved all the same.
+- the body of `GetConfigString` in `cl_ui.cpp`, whose signature the port
+  corrected: the menu code never asks for a config string.
+- two guards in `sys_emscripten.cpp`: a ninth module (there are two) and
+  unloading a module that was never loaded (the callers check).
+
+Not measured at all, and listed as such by the report:
+
+- the renderer's set-up for gl4es (`tr_init.cpp`). It is in a side module,
+  and resetting a side module also resets the counters. It runs at every
+  start; the `menu` test checks that the renderer reports gl4es.
+- shell scripts and CMake files. `build.sh`, `native-run.sh` and `verify.sh`
+  run in the gate; `setup.sh` and `compile-map.sh` are not run by any test.
+- the tests themselves.
+
+A line counts as run if a test executed it, which says nothing about whether
+the test would notice it going wrong. As a check on that, 27 single changes
+were made to the generators, the scripts, the web server and the JavaScript
+library (a wrong bit shift, a swapped pair of points, a removed path check,
+and so on): the unit tests failed for each of them.
 
 ## Limits
 
@@ -201,10 +272,11 @@ with WebGL on the SwiftShader software rasteriser. One test can be run alone:
   separate and can grow to 4 GB.
 - **Main thread.** The engine runs on the page's main thread. The page does
   not repaint while a level loads, and a slow frame blocks input.
-- **Module reset leaks.** Each map load leaves about 0.1 MB of heap behind and
-  each renderer restart (window resize, fullscreen) about 1.3 MB, because
-  memory owned by a module's old globals is not freed. A long session grows
-  slowly; reloading the page clears it.
+- **Module reset leaks.** Memory owned by a module's old globals is not freed
+  when the module is reset. A renderer restart (window resize, fullscreen)
+  leaves about 1.4 MB of heap behind and a map load about 0.2 MB; the `level`
+  test measures both and fails above 4 MB. A long session grows slowly, and
+  reloading the page clears it.
 - **Browser keys.** Ctrl+W, Ctrl+T, Ctrl+N and the like belong to the browser
   outside fullscreen. Esc always releases the mouse first.
 - **No glow** (see *Renderer*).

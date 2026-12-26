@@ -1,0 +1,8 @@
+# coverage.py settings for scripts/wasm/coverage.sh, which sets OPENJK_ROOT
+[run]
+source =
+    ${OPENJK_ROOT}/tools/wasm-testdata
+    ${OPENJK_ROOT}/scripts/wasm
+# the scripts are also tried as programs, by the tests that start them
+patch = subprocess
+parallel = True
