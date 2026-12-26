@@ -212,3 +212,17 @@ gfx/wasmtest/flame
 		rgbGen vertex
 	}
 }
+
+// The game draws this over the screen where two swords clash. It asks for
+// the shader by this name; without one the renderer's placeholder image
+// would flash up instead.
+gfx/effects/saberFlare
+{
+	nopicmip
+	nomipmaps
+	{
+		map gfx/wasmtest/flare
+		blendFunc GL_ONE GL_ONE
+		rgbGen vertex
+	}
+}

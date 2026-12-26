@@ -159,6 +159,7 @@ def build_characters(pack):
     pack.add_image("gfx/wasmtest/icon_sword.png", images.icon())
     pack.add_image("gfx/wasmtest/icon_sword_na.png", images.icon(colour=(110, 110, 110)))
     pack.add_image("gfx/wasmtest/flame.png", images.flame_sprite())
+    pack.add_image("gfx/wasmtest/flare.jpg", images.clash_flare())
 
     pack.add("sound/wasmtest/sword_on.wav", sounds.sweep(180, 520, 0.35, 0.5))
     pack.add("sound/wasmtest/sword_off.wav", sounds.sweep(520, 160, 0.35, 0.5))

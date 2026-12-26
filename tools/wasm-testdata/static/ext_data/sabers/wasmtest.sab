@@ -22,6 +22,7 @@ wt_flamesword
 	saberLength		30
 	saberRadius		3
 	noBlade			1
+	noWallMarks		1
 	noManualDeactivate	1
 	throwable		0
 	bladeEffect		"wasmtest/flameblade"
@@ -48,6 +49,7 @@ wt_steelsword
 	saberLength		31
 	saberRadius		3
 	noBlade			1
+	noWallMarks		1
 	noDlight		1
 	noManualDeactivate	1
 	throwable		0

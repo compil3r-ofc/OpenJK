@@ -151,6 +151,24 @@ def flame_sprite(size=64, seed=7):
     return img
 
 
+def clash_flare(size=128, rays=12):
+    """Flash with rays, black at the rim, for the additive burst the game
+    draws over the screen where two swords clash."""
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    c = (size - 1) / 2
+    for y in range(size):
+        for x in range(size):
+            dist = math.hypot(x - c, y - c) / c
+            if dist >= 1.0:
+                continue
+            ray = abs(math.cos(math.atan2(y - c, x - c) * rays / 2)) ** 6
+            core = (1.0 - dist) ** 3
+            a = min(1.0, core * 1.1 + 0.3 * ray * (1.0 - dist) ** 1.5)
+            px[x, y] = (int(255 * a), int(240 * a), int(200 * a * a + 20 * a))
+    return img
+
+
 def glow_line(w=32, h=64):
     """Vertical soft line used for additive blade glow and sparks."""
     img = Image.new("RGB", (w, h))
