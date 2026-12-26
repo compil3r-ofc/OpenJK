@@ -377,6 +377,16 @@ wasmtest/arch
 }
 // entity 2
 {
+"classname" "NPC_spawner"
+"origin" "0 900 32"
+"angle" "270"
+"NPC_type" "wtskeleton"
+"spawnflags" "16"
+"spawnscript" "wasmtest/skeleton"
+"nodelay" "1"
+}
+// entity 3
+{
 "classname" "func_door"
 "angle" "-1"
 "speed" "120"
@@ -391,66 +401,223 @@ wasmtest/arch
 ( -64 376 0 ) ( 0 376 0 ) ( -64 440 0 ) wasmtest/wood 0 0 0 0.5 0.5 0 0 0
 }
 }
-// entity 3
+// entity 4
 {
 "classname" "light"
 "origin" "0 0 208"
 "light" "900"
 "_color" "1 0.86 0.66"
 }
-// entity 4
+// entity 5
 {
 "classname" "light"
 "origin" "-192 -192 96"
 "light" "300"
 "_color" "0.6 0.7 1"
 }
-// entity 5
+// entity 6
 {
 "classname" "light"
 "origin" "0 330 112"
 "light" "260"
 "_color" "0.55 0.7 1"
 }
-// entity 6
+// entity 7
 {
 "classname" "light"
 "origin" "0 450 112"
 "light" "260"
 "_color" "0.55 0.7 1"
 }
-// entity 7
+// entity 8
 {
 "classname" "light"
 "origin" "-300 600 224"
 "light" "800"
 "_color" "1 0.72 0.45"
 }
-// entity 8
+// entity 9
 {
 "classname" "light"
 "origin" "300 600 224"
 "light" "800"
 "_color" "1 0.72 0.45"
 }
-// entity 9
+// entity 10
 {
 "classname" "light"
 "origin" "-300 1180 224"
 "light" "800"
 "_color" "1 0.72 0.45"
 }
-// entity 10
+// entity 11
 {
 "classname" "light"
 "origin" "300 1180 224"
 "light" "800"
 "_color" "1 0.72 0.45"
 }
-// entity 11
+// entity 12
 {
 "classname" "light"
 "origin" "256 640 64"
 "light" "220"
 "_color" "0.4 0.8 1"
+}
+// entity 13
+{
+"classname" "waypoint"
+"origin" "0 0 32"
+"targetname" "wp_a0"
+"target" "wp_a1"
+"target2" "wp_a2"
+"target3" "wp_a3"
+"target4" "wp_a4"
+}
+// entity 14
+{
+"classname" "waypoint"
+"origin" "0 200 32"
+"targetname" "wp_a1"
+"target" "wp_a2"
+"target2" "wp_a3"
+"target3" "wp_c0"
+}
+// entity 15
+{
+"classname" "waypoint"
+"origin" "-170 170 32"
+"targetname" "wp_a2"
+"target" "wp_a4"
+}
+// entity 16
+{
+"classname" "waypoint"
+"origin" "170 170 32"
+"targetname" "wp_a3"
+"target" "wp_a5"
+}
+// entity 17
+{
+"classname" "waypoint"
+"origin" "-170 -170 32"
+"targetname" "wp_a4"
+"target" "wp_a5"
+}
+// entity 18
+{
+"classname" "waypoint"
+"origin" "170 -170 32"
+"targetname" "wp_a5"
+"target" "wp_a0"
+}
+// entity 19
+{
+"classname" "waypoint"
+"origin" "0 330 32"
+"targetname" "wp_c0"
+"target" "wp_c1"
+}
+// entity 20
+{
+"classname" "waypoint"
+"origin" "0 450 32"
+"targetname" "wp_c1"
+"target" "wp_b0"
+}
+// entity 21
+{
+"classname" "waypoint"
+"origin" "0 570 32"
+"targetname" "wp_b0"
+"target" "wp_b1"
+"target2" "wp_b4"
+"target3" "wp_b9"
+}
+// entity 22
+{
+"classname" "waypoint"
+"origin" "0 740 32"
+"targetname" "wp_b1"
+"target" "wp_b2"
+"target2" "wp_b5"
+"target3" "wp_b7"
+"target4" "wp_b9"
+}
+// entity 23
+{
+"classname" "waypoint"
+"origin" "0 900 32"
+"targetname" "wp_b2"
+"target" "wp_b3"
+"target2" "wp_b5"
+"target3" "wp_b7"
+}
+// entity 24
+{
+"classname" "waypoint"
+"origin" "0 1040 32"
+"targetname" "wp_b3"
+"target" "wp_b6"
+"target2" "wp_b8"
+"target3" "wp_d1"
+}
+// entity 25
+{
+"classname" "waypoint"
+"origin" "-300 600 32"
+"targetname" "wp_b4"
+"target" "wp_b5"
+}
+// entity 26
+{
+"classname" "waypoint"
+"origin" "-300 860 32"
+"targetname" "wp_b5"
+"target" "wp_b6"
+}
+// entity 27
+{
+"classname" "waypoint"
+"origin" "-300 1040 32"
+"targetname" "wp_b6"
+}
+// entity 28
+{
+"classname" "waypoint"
+"origin" "300 860 32"
+"targetname" "wp_b7"
+"target" "wp_b8"
+}
+// entity 29
+{
+"classname" "waypoint"
+"origin" "300 1040 32"
+"targetname" "wp_b8"
+}
+// entity 30
+{
+"classname" "waypoint"
+"origin" "96 640 32"
+"targetname" "wp_b9"
+}
+// entity 31
+{
+"classname" "waypoint"
+"origin" "-240 1216 80"
+"targetname" "wp_d0"
+"target" "wp_d1"
+}
+// entity 32
+{
+"classname" "waypoint"
+"origin" "0 1216 80"
+"targetname" "wp_d1"
+"target" "wp_d2"
+}
+// entity 33
+{
+"classname" "waypoint"
+"origin" "240 1216 80"
+"targetname" "wp_d2"
 }

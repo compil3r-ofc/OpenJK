@@ -4,8 +4,8 @@
 #
 #   scripts/wasm/verify.sh
 #
-# 1. builds the native reference (same source tree) and captures its menu
-#    and the test level
+# 1. builds the native reference (same source tree), captures its menu and
+#    the test level, and has the skeleton fight the wizard
 # 2. builds the WebAssembly distribution
 # 3. runs the browser smoke test against it
 # 4. compares the browser's rendering with the native reference
@@ -63,6 +63,21 @@ native_level() {
 	[ -s "$NATIVE/test-results/level/native-final.png" ]
 }
 run "native level" native_level
+
+step "native reference run (combat)"
+# The same fight the browser test has: the wizard walks into the corridor and
+# turns his back, and the skeleton has to come for him. "undying" keeps the
+# wizard alive, g_debugDamage logs every hit, g_ICARUSDebug the commands of
+# the skeleton's spawn script.
+native_combat() {
+	XDO=$'sleep 2\nkey u\nsleep 0.3\nkeydown w\nsleep 2.2\nkeyup w\nsleep 0.3\nkeydown Left\nsleep 1.29\nkeyup Left' \
+		SHOTS="" NATIVE_BUILD="$NATIVE" "$ROOT/scripts/wasm/native-run.sh" "$NATIVE/test-results/combat" 22 \
+		+set developer 1 +set g_debugDamage 1 +set g_ICARUSDebug 4 +bind u undying +devmap wasm_test >/dev/null 2>&1
+	local log="$NATIVE/test-results/combat/native.log"
+	grep -q 'set( "SET_CHASE_ENEMIES", "true" )' "$log" &&
+	grep -Eq 'client:0 health:[0-9]+ damage:[1-9]' "$log"
+}
+run "native combat" native_combat
 
 step "WebAssembly build"
 wasm_build() {

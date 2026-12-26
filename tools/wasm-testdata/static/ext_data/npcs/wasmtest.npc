@@ -1,0 +1,35 @@
+// Characters of the wasm test pack (original content).
+
+// A skeleton with a plain steel sword. It uses the game's sword duelist AI
+// (any character that carries the saber weapon gets it) without force powers.
+wtskeleton
+{
+	fullName		"Skeleton"
+	playerModel		wtskeleton
+	saber			wt_steelsword
+	weapon			WP_SABER
+	saberStyle		2
+	class			CLASS_REBORN
+	playerTeam		TEAM_ENEMY
+	enemyTeam		TEAM_PLAYER
+	rank			crewman
+	health			100
+	reactions		3
+	aim				3
+	move			3
+	aggression		3
+	evasion			2
+	intelligence	3
+	hfov			160
+	vfov			160
+	visrange		1024
+	earshot			512
+	walkSpeed		55
+	runSpeed		170
+	yawSpeed		140
+	dismemberProbHead	0
+	dismemberProbArms	0
+	dismemberProbHands	0
+	dismemberProbLegs	0
+	dismemberProbWaist	0
+}

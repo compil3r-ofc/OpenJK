@@ -26,3 +26,29 @@ wt_flamesword
 	throwable		0
 	bladeEffect		"wasmtest/flameblade"
 }
+
+wt_steelsword
+{
+	name			"Steel Sword"
+	saberType		SABER_SINGLE
+	saberModel		"models/weapons2/wtsteel/saber_w.glm"
+	soundOn			"sound/wasmtest/steel_draw.wav"
+	soundLoop		"sound/wasmtest/silence.wav"
+	soundOff		"sound/wasmtest/steel_draw.wav"
+	swingSound1		"sound/wasmtest/swing1.wav"
+	swingSound2		"sound/wasmtest/swing2.wav"
+	swingSound3		"sound/wasmtest/swing3.wav"
+	hitSound1		"sound/wasmtest/hit1.wav"
+	hitSound2		"sound/wasmtest/hit2.wav"
+	hitSound3		"sound/wasmtest/hit3.wav"
+	blockSound1		"sound/wasmtest/clash1.wav"
+	blockSound2		"sound/wasmtest/clash2.wav"
+	blockSound3		"sound/wasmtest/clash3.wav"
+	saberColor		blue
+	saberLength		31
+	saberRadius		3
+	noBlade			1
+	noDlight		1
+	noManualDeactivate	1
+	throwable		0
+}

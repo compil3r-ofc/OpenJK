@@ -183,6 +183,11 @@ def build():
         entity("worldspawn", world, message="OpenJK WebAssembly test level",
                _ambient="16", gridsize=(128, 128, 256)),
         entity("info_player_start", origin=(0, -160, 32), angle=90),
+        # the enemy waits under the skylight of the second room, facing the door
+        # "nodelay": it attacks on sight. Without the key a duelist only watches
+        # the player until he comes within 220 units.
+        entity("NPC_spawner", origin=(0, 900, 32), angle=270, NPC_type="wtskeleton", spawnflags=16,
+               spawnscript="wasmtest/skeleton", nodelay=1),
 
         # the door between the rooms slides up into the ceiling
         entity("func_door", [box((-64, 376, 0), (64, 392, 144), WOOD)],
@@ -199,6 +204,41 @@ def build():
         entity("light", origin=(300, 1180, 224), light=800, _color=(1.0, 0.72, 0.45)),
         entity("light", origin=(256, 640, 64), light=220, _color=(0.4, 0.8, 1.0)),
     ]
+    # Navigation waypoints. NPCs can only walk where the waypoint graph says
+    # they can: straight at a goal inside a waypoint's clear radius, along the
+    # links otherwise. Links are made by hand, as in the retail levels: a
+    # waypoint names the neighbours it is joined to ("target" .. "target4"),
+    # and a link works in both directions.
+    waypoints = {
+        # room A
+        "a0": ((0, 0, 32), ("a1", "a2", "a3", "a4")),
+        "a1": ((0, 200, 32), ("a2", "a3", "c0")),
+        "a2": ((-170, 170, 32), ("a4",)),
+        "a3": ((170, 170, 32), ("a5",)),
+        "a4": ((-170, -170, 32), ("a5",)),
+        "a5": ((170, -170, 32), ("a0",)),
+        # corridor, either side of the door
+        "c0": ((0, 330, 32), ("c1",)),
+        "c1": ((0, 450, 32), ("b0",)),
+        # room B
+        "b0": ((0, 570, 32), ("b1", "b4", "b9")),
+        "b1": ((0, 740, 32), ("b2", "b5", "b7", "b9")),
+        "b2": ((0, 900, 32), ("b3", "b5", "b7")),
+        "b3": ((0, 1040, 32), ("b6", "b8", "d1")),
+        "b4": ((-300, 600, 32), ("b5",)),
+        "b5": ((-300, 860, 32), ("b6",)),
+        "b6": ((-300, 1040, 32), ()),
+        "b7": ((300, 860, 32), ("b8",)),
+        "b8": ((300, 1040, 32), ()),
+        "b9": ((96, 640, 32), ()),
+        # the dais, reached up the steps between the fences
+        "d0": ((-240, 1216, 80), ("d1",)),
+        "d1": ((0, 1216, 80), ("d2",)),
+        "d2": ((240, 1216, 80), ()),
+    }
+    for name, (origin, links) in waypoints.items():
+        keys = {"target" if i == 0 else "target%d" % (i + 1): "wp_" + link for i, link in enumerate(links)}
+        entities.append(entity("waypoint", origin=origin, targetname="wp_" + name, **keys))
     return "\n".join("// entity %d\n%s" % (i, e) for i, e in enumerate(entities)) + "\n"
 
 

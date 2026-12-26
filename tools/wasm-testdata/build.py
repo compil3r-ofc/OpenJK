@@ -18,7 +18,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from ttd import characters, fonts, images, sounds  # noqa: E402
+from ttd import characters, fonts, icarus, images, sounds  # noqa: E402
 
 
 class Pack:
@@ -116,7 +116,8 @@ def build_level(pack):
 
 
 def build_characters(pack):
-    """The shared humanoid rig, the wizard and his flame sword."""
+    """The shared humanoid rig, the wizard with his flame sword and the
+    skeleton with its steel one."""
     rig = characters.build_rig()
     clips = characters.Clips(rig)
     clips.build_basic()
@@ -135,9 +136,23 @@ def build_characters(pack):
     pack.add_image(d + "/shoe.jpg", images.leather())
     pack.add_image(d + "/eye.jpg", images.solid(16, (24, 20, 30), grain=2))
 
+    d = characters.SKELETON_DIR
+    skeleton = characters.build_skeleton(rig)
+    pack.add(d + "/model.glm", skeleton.write())
+    pack.add(d + "/model_default.skin", skeleton.skin())
+    pack.add_image(d + "/bone.jpg", images.bone())
+    pack.add_image(d + "/dark.jpg", images.solid(16, (14, 10, 12), grain=2))
+
+    d = "models/weapons2/wtsteel"
+    sword_rig, sword = characters.build_sword(d, blade_length=31.0, blade_width=1.1)
+    pack.add(d + "/saber_w.gla", sword_rig.write())
+    pack.add(d + "/saber_w.glm", sword.write())
+    pack.add_image(d + "/hilt.jpg", images.sword_hilt(seed=23))
+    pack.add_image(d + "/blade.jpg", images.steel())
+
     d = "models/weapons2/wtflame"
-    skeleton, sword = characters.build_sword(d)
-    pack.add(d + "/saber_w.gla", skeleton.write())
+    sword_rig, sword = characters.build_sword(d)
+    pack.add(d + "/saber_w.gla", sword_rig.write())
     pack.add(d + "/saber_w.glm", sword.write())
     pack.add_image(d + "/hilt.jpg", images.sword_hilt())
     pack.add_image(d + "/blade.jpg", images.hot_steel())
@@ -153,6 +168,18 @@ def build_characters(pack):
         pack.add("sound/wasmtest/clash%d.wav" % i, sounds.clash(0.3 + 0.05 * i, seed=10 + i))
         pack.add("sound/wasmtest/hit%d.wav" % i, sounds.thud(0.16 + 0.03 * i, freq=60.0 + 12 * i))
     pack.add("sound/wasmtest/pickup.wav", sounds.blip(990, 0.1, 0.4))
+    pack.add("sound/wasmtest/steel_draw.wav", sounds.sweep(900, 1900, 0.22, 0.35))
+    pack.add("sound/wasmtest/silence.wav", sounds.silence(0.25))
+
+    # The skeleton's spawn script. Retail levels drive their NPCs and set
+    # pieces with such scripts, so the pack has one to run the interpreter;
+    # the flag it sets is the default for a spawned NPC anyway. The extension
+    # is upper case because that is the name the game asks for, which matters
+    # when the pack is used as loose files.
+    pack.add("scripts/wasmtest/skeleton.IBI", icarus.compile_script([
+        icarus.wait(250.0),
+        icarus.set_("SET_CHASE_ENEMIES", "true"),
+    ]))
 
 
 def main():

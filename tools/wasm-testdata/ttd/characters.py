@@ -514,6 +514,123 @@ def build_wizard(rig):
     return mesh
 
 
+# ------------------------------------------------------------------ skeleton
+
+SKELETON_DIR = "models/players/wtskeleton"
+
+
+def _spine_bone(z):
+    if z < 10.0:
+        return "pelvis"
+    if z < 16.0:
+        return "lower_lumbar"
+    if z < 22.0:
+        return "upper_lumbar"
+    return "thoracic"
+
+
+def _long_bone(surface, bone, start, end, shaft, knob_start, knob_end):
+    """A shaft with a knob at each end, all moving with one bone."""
+    geometry, transform = g.limb(start, end, shaft, shaft, segments=6)
+    surface.add(geometry, bone, transform)
+    for centre, radius in ((start, knob_start), (end, knob_end)):
+        if radius:
+            surface.add(g.sphere(radius, segments=7, rings=4), bone, (g.IDENTITY, centre))
+
+
+def build_skeleton(rig):
+    """The enemy: a walking skeleton on the shared rig. Every piece is
+    rigid and follows a single bone."""
+    mesh = g.Mesh(SKELETON_DIR + "/model.glm", rig)
+    bone, dark = SKELETON_DIR + "/bone", SKELETON_DIR + "/dark"
+
+    # pelvis: a bar between the hip joints with two flared blades
+    hips = mesh.surface("hips", bone)
+    hips.add(g.box((-1.4, -HIP_Y - 0.6, HIP_Z - 0.2), (1.4, HIP_Y + 0.6, HIP_Z + 1.8)), "pelvis")
+    for sign in (-1.0, 1.0):
+        hips.add(g.sphere(2.6, segments=8, rings=5, squash=0.9), "pelvis",
+                 (((0.55, 0, 0), (0, 1, 0), (0, 0, 1)), (-0.6, sign * 3.6, HIP_Z + 2.6)))
+    hips.add(g.box((-1.6, -0.9, HIP_Z + 1.0), (-0.2, 0.9, HIP_Z + 3.6)), "pelvis")   # sacrum
+
+    # spine: a stack of vertebrae up to the neck, and a breastbone
+    torso = mesh.surface("torso", bone)
+    z = 8.6
+    while z < 29.5:
+        torso.add(g.box((-1.5, -0.95, z), (0.1, 0.95, z + 1.35)), _spine_bone(z))
+        torso.add(g.box((-2.3, -0.3, z + 0.3), (-1.5, 0.3, z + 1.0)), _spine_bone(z))
+        z += 1.9
+    torso.add(g.box((3.3, -0.9, 18.6), (4.1, 0.9, 27.8)), "thoracic")
+    for sign in (-1.0, 1.0):
+        # collar bones out to the shoulders
+        geometry, transform = g.limb((3.4, sign * 0.6, 27.6), (0.4, sign * (SHOULDER_Y - 0.6), SHOULDER_Z + 0.4),
+                                     0.55, 0.5, segments=5)
+        torso.add(geometry, "thoracic", transform)
+
+    # ribs: five arcs a side from the spine round to the breastbone
+    for side, sign in (("r", -1.0), ("l", 1.0)):
+        ribs = mesh.surface("torso_ribs_" + side, bone)
+        for z, width in ((17.4, 0.78), (19.8, 0.92), (22.2, 1.0), (24.6, 0.94), (27.0, 0.8)):
+            points = []
+            for step in range(5):
+                angle = math.radians(180.0 - step * 38.0)
+                points.append((0.9 + 3.3 * math.cos(angle), sign * 5.7 * width * math.sin(angle),
+                               z - 0.5 * math.sin(angle)))
+            points[-1] = (3.4, sign * 0.8, z - 0.9)
+            for a, b in zip(points, points[1:]):
+                geometry, transform = g.limb(a, b, 0.42, 0.42, segments=4)
+                ribs.add(geometry, "thoracic" if z >= 22.0 else "upper_lumbar", transform)
+
+    # arms: one bone above the elbow, two below, a bony hand
+    for side, sign in (("r", -1.0), ("l", 1.0)):
+        y = sign * SHOULDER_Y
+        elbow, wrist = UPPER_ARM, UPPER_ARM + FOREARM
+        arm = mesh.surface(side + "_arm", bone)
+        _long_bone(arm, side + "humerus", (0.0, y, SHOULDER_Z), (elbow, y, SHOULDER_Z), 0.65, 1.25, 1.0)
+        for offset, radius in ((0.55, 0.42), (-0.55, 0.36)):
+            geometry, transform = g.limb((elbow, y, SHOULDER_Z + offset), (wrist, y, SHOULDER_Z + offset * 0.7),
+                                         radius, radius, segments=5)
+            arm.add(geometry, side + "radius", transform)
+        arm.add(g.sphere(0.8, segments=6, rings=4), side + "radius", (g.IDENTITY, (wrist, y, SHOULDER_Z)))
+        hand = mesh.surface(side + "_hand", bone)
+        hand.add(g.box((wrist + 0.2, y - 1.0, SHOULDER_Z - 0.5), (wrist + 2.0, y + 1.0, SHOULDER_Z + 0.5)), side + "hand")
+        for finger in (-0.75, 0.0, 0.75):
+            geometry, transform = g.limb((wrist + 2.0, y + finger, SHOULDER_Z), (wrist + 3.9, y + finger, SHOULDER_Z - 0.9),
+                                         0.26, 0.2, segments=4)
+            hand.add(geometry, side + "hand", transform)
+
+    # skull: cranium, jaw, dark eye sockets and nose, a row of teeth
+    head = mesh.surface("head", bone)
+    head.add(g.sphere(3.6, segments=12, rings=8, squash=1.08), "cranium", (g.IDENTITY, (0.5, 0.0, 37.0)))
+    head.add(g.box((0.4, -2.3, 32.9), (4.0, 2.3, 34.3)), "cranium")                # jaw
+    head.add(g.box((2.2, -2.5, 34.3), (4.2, 2.5, 35.6)), "cranium")                # cheeks
+    head.add(g.box((3.7, -1.9, 34.0), (4.35, 1.9, 34.6), uv=(0.0, 0.0, 4.0, 0.25)), "cranium")   # teeth
+    z = 30.2
+    while z < 33.0:
+        head.add(g.box((-1.3, -0.8, z), (0.1, 0.8, z + 1.1)), "cervical")
+        z += 1.5
+    sockets = mesh.surface("head_eyes", dark)
+    for sign in (-1.0, 1.0):
+        sockets.add(g.box((3.2, sign * 0.55, 36.5), (4.12, sign * 2.35, 38.3)), "cranium")
+    sockets.add(g.box((3.6, -0.45, 35.2), (4.3, 0.45, 36.2)), "cranium")             # nose
+    sockets.add(g.box((3.75, -1.7, 34.22), (4.4, 1.7, 34.38)), "cranium")            # gap between the teeth
+
+    # legs: thigh bone, two shin bones, a long flat foot
+    for side, sign in (("r", -1.0), ("l", 1.0)):
+        y = sign * HIP_Y
+        leg = mesh.surface(side + "_leg", bone)
+        _long_bone(leg, side + "femurYZ", (0.0, y, HIP_Z), (0.0, y, KNEE_Z), 0.8, 1.3, 1.25)
+        for offset, radius in ((0.5, 0.55), (-0.7, 0.36)):
+            geometry, transform = g.limb((offset, y, KNEE_Z), (offset * 0.6, y, ANKLE_Z), radius, radius * 0.9, segments=5)
+            leg.add(geometry, side + "tibia", transform)
+        leg.add(g.sphere(0.95, segments=6, rings=4), side + "tibia", (g.IDENTITY, (0.0, y, ANKLE_Z)))
+        leg.add(g.box((-1.8, y - 1.0, FLOOR_Z), (0.6, y + 1.0, ANKLE_Z - 0.4)), side + "talus")    # heel
+        for toe in (-0.7, 0.0, 0.7):
+            geometry, transform = g.limb((0.4, y + toe, FLOOR_Z + 1.4), (5.4, y + toe * 1.5, FLOOR_Z + 0.4),
+                                         0.4, 0.3, segments=4)
+            leg.add(geometry, side + "talus", transform)
+    return mesh
+
+
 # -------------------------------------------------------------------- swords
 
 def build_sword(directory, blade_length=30.0, blade_width=1.25, flame=False):

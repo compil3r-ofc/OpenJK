@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Browser smoke test for the WebAssembly build.
 //
-//   node scripts/wasm/smoke-test.mjs [dist-dir] [output-dir]
+//   node scripts/wasm/smoke-test.mjs [dist-dir] [output-dir] [test...]
+//
+// Tests: no-assets, menu, level, combat (default: all of them).
 //
 // Serves the built distribution, opens it in headless Chromium (Playwright,
 // WebGL on the SwiftShader software rasteriser) and checks that the engine
@@ -254,7 +256,10 @@ async function testLevel(browser) {
 		check('level: something is drawn', level.deviation > 10, `luma mean ${level.mean.toFixed(1)}, deviation ${level.deviation.toFixed(1)}`);
 
 		// forward for two seconds: out of the first room, towards the door
-		await holdKey(page, 'KeyW', 2000);
+		// one second of walking stays well short of the door: opening it lets
+		// the skeleton in the next room see the wizard, and that fight belongs
+		// to the combat test
+		await holdKey(page, 'KeyW', 1000);
 		await page.waitForTimeout(500);
 		const walked = await viewpos(page);
 		check('level: W walks the wizard forward', walked.y - start.y > 150 && Math.abs(walked.x - start.x) < 30,
@@ -313,6 +318,117 @@ async function testLevel(browser) {
 	await page.close();
 }
 
+// Damage the game reports (g_debugDamage 1) at or after log line `from`:
+// who was hit (entity number, 0 is the player), their health before the
+// hit, and how much health and armour it took.
+async function damageEvents(page, from) {
+	return page.evaluate((start) => {
+		const { log, logDropped } = window.openjk.shell;
+		const events = [];
+		for (let i = Math.max(0, start - logDropped); i < log.length; i++) {
+			const match = log[i].match(/client:(\d+) health:(-?\d+) damage:(-?\d+) armor:(-?\d+)/);
+			if (match) {
+				const [, target, health, damage, armor] = match.map(Number);
+				events.push({ target, health, damage, armor });
+			}
+		}
+		return events;
+	}, from);
+}
+
+// Walk forward until the camera (80 units behind the wizard) has reached
+// `cameraY`, in bursts that get shorter as the target gets closer.
+async function walkNorthTo(page, cameraY) {
+	let position = await viewpos(page);
+	for (let i = 0; i < 25 && position.y < cameraY; i++) {
+		const ms = Math.min(1500, Math.max(40, (cameraY - position.y) * 3));   // about 0.25 units per ms
+		await holdKey(page, 'KeyW', ms);
+		await page.waitForTimeout(300);
+		position = await viewpos(page);
+	}
+	return position;
+}
+
+async function loadTestLevel(page, extra = []) {
+	const mark = await logLength(page);
+	await exec(page, 'devmap wasm_test');
+	await waitForLog(page, 'SV_ClientEnterWorld', { from: mark, timeout: 120000 });
+	await page.waitForTimeout(3000);
+	// the wizard cannot die, so that a scripted fight always runs its course
+	for (const command of ['undying', 'set g_debugDamage 1', ...extra]) {
+		await exec(page, command);
+	}
+	await page.waitForTimeout(300);
+}
+
+// The skeleton waits in the second room, 1060 units north of the start, and
+// attacks on sight once the door between the rooms opens.
+//
+// "slay": with "notarget" it does not react to the wizard, who walks up to
+// it and swings until it is dead.
+// "duel": the wizard stops in the corridor, 450 units and a doorway short of
+// the skeleton, and turns his back so that he does not parry. To land a hit
+// the skeleton has to notice him, follow the waypoints to him and attack.
+// Its spawn script (the game's ICARUS scripting) is checked on the way.
+async function testCombat(browser) {
+	const query = `autostart=test&w=${WIDTH}&h=${HEIGHT}&args=${encodeURIComponent(LEVEL_ARGS)}`;
+	const { page, problems } = await openPage(browser, query);
+	try {
+		await waitForLog(page, 'Common Initialization Complete');
+		await page.waitForTimeout(1500);
+		await page.focus('#canvas');
+
+		await loadTestLevel(page, ['notarget']);
+		let mark = await logLength(page);
+		const reached = await walkNorthTo(page, 765);
+		check('slay: wizard walks up to the skeleton', reached.y >= 765 && reached.y < 800 && Math.abs(reached.x) < 20, JSON.stringify(reached));
+		await captureCanvas(page, 'combat-before.png');
+
+		let hits = [];
+		let killed = false;
+		for (let swing = 0; swing < 40 && !killed; swing++) {
+			await holdKey(page, 'ControlLeft', 150);
+			await page.waitForTimeout(550);
+			hits = (await damageEvents(page, mark)).filter((event) => event.target !== 0);
+			killed = hits.some((event) => event.damage >= event.health);
+		}
+		const summary = hits.map((event) => `${event.health}-${event.damage}`).join(' ');
+		check('slay: the sword damages the skeleton', hits.some((event) => event.damage > 0), summary);
+		check('slay: the skeleton dies', killed, summary);
+		await page.waitForTimeout(2500);
+		const dead = await captureCanvas(page, 'combat-slain.png');
+		check('slay: engine keeps running', (await shellState(page)) === 'running', await shellError(page));
+		check('slay: still drawing', dead.deviation > 10, `deviation ${dead.deviation.toFixed(1)}`);
+
+		mark = await logLength(page);
+		await exec(page, 'set g_ICARUSDebug 4');   // scripts log each command they run
+		await loadTestLevel(page);
+		const scripted = await waitForLog(page, 'set( "SET_CHASE_ENEMIES", "true" )', { from: mark, timeout: 5000 }).then(() => true, () => false);
+		check('duel: the skeleton\'s spawn script runs', scripted);
+		await exec(page, 'set g_ICARUSDebug 0');
+		mark = await logLength(page);
+		const stand = await walkNorthTo(page, 350);
+		check('duel: wizard stops in the corridor', stand.y >= 350 && stand.y < 420, JSON.stringify(stand));
+		await holdKey(page, 'ArrowLeft', 1290);   // half a turn
+		let wounds = [];
+		for (let waited = 0; waited < 60 && !wounds.length; waited++) {
+			await page.waitForTimeout(500);
+			wounds = (await damageEvents(page, mark)).filter((event) => event.target === 0 && (event.damage > 0 || event.armor > 0));
+		}
+		check('duel: the skeleton comes after the wizard and hits him', wounds.length > 0,
+			wounds.map((event) => `health ${event.health}, damage ${event.damage}, armour ${event.armor}`).join(' | '));
+		const after = await captureCanvas(page, 'combat-duel.png');
+		check('duel: engine keeps running', (await shellState(page)) === 'running', await shellError(page));
+		check('duel: still drawing', after.deviation > 10, `deviation ${after.deviation.toFixed(1)}`);
+	} catch (error) {
+		check('combat: test completed', false, String(error));
+	}
+	await saveLog(page, 'combat.log');
+	const unexpected = problems.filter((problem) => !/ScriptProcessorNode/.test(problem));
+	check('combat: no page errors', unexpected.length === 0, unexpected.join(' | '));
+	await page.close();
+}
+
 // ------------------------------------------------------------------- main
 
 const { server, url: baseUrl } = await serve(distDir);
@@ -326,10 +442,14 @@ const browser = await chromium.launch({
 	],
 });
 
+const tests = { 'no-assets': testNoAssets, menu: testMenu, level: testLevel, combat: testCombat };
+const selected = process.argv.slice(4);
 try {
-	await testNoAssets(browser);
-	await testMenu(browser);
-	await testLevel(browser);
+	for (const [name, test] of Object.entries(tests)) {
+		if (!selected.length || selected.includes(name)) {
+			await test(browser);
+		}
+	}
 } finally {
 	await browser.close();
 	server.close();
